@@ -1,7 +1,8 @@
 import type { ConversationView, LiveState } from '@earendil-works/pi-durable';
 import type { AssistantMessage, Message, ToolResultMessage } from '@earendil-works/pi-ai';
 
-export type ToolStatus = 'pending' | 'running' | 'done' | 'error' | 'interrupted';
+export type ToolStatus = 'pending' | 'running' | 'waiting' | 'sleeping' | 'done' | 'error' | 'interrupted';
+const liveToolStatuses = ['pending', 'running', 'waiting', 'sleeping', 'done'];
 export interface Diagnostic { severity: string; message: string; code?: string }
 export interface TextItem { kind: 'message' | 'thinking'; id: string; role: 'user' | 'assistant'; text: string; live: boolean; label?: string; error?: string }
 export interface ToolItem {
@@ -99,7 +100,7 @@ export function projectTranscript(view: ConversationView): TranscriptItem[] {
   const activeCalls = new Set<ToolItem>();
   for (const rawSlot of Array.isArray(live.tools) ? live.tools : []) {
     const slot = rawSlot;
-    if (!slot || typeof slot !== 'object' || typeof slot.callId !== 'string' || typeof slot.name !== 'string' || !['pending', 'running', 'done'].includes(slot.status)) continue;
+    if (!slot || typeof slot !== 'object' || typeof slot.callId !== 'string' || typeof slot.name !== 'string' || !liveToolStatuses.includes(slot.status)) continue;
     const candidates = calls.get(slot.callId) ?? [];
     let item = slot.entry === undefined ? undefined : results.get(slot.entry)?.find(item => item.callId === slot.callId);
     item ??= [...candidates].reverse().find(call => !call.complete);
@@ -119,7 +120,7 @@ export function projectTranscript(view: ConversationView): TranscriptItem[] {
   }
   for (const rawSlot of Array.isArray(live.nestedTools) ? live.nestedTools : []) {
     const slot = rawSlot;
-    if (!slot || typeof slot !== 'object' || typeof slot.callId !== 'string' || typeof slot.name !== 'string' || !['pending', 'running', 'done'].includes(slot.status) || typeof slot.parentTaskId !== 'number') continue;
+    if (!slot || typeof slot !== 'object' || typeof slot.callId !== 'string' || typeof slot.name !== 'string' || !liveToolStatuses.includes(slot.status) || typeof slot.parentTaskId !== 'number') continue;
     const item = tool(`nested:${slot.taskId}`, slot.callId, slot.name, slot.arguments);
     item.status = slot.status === 'done' ? slot.summary?.isError ? 'error' : 'done' : slot.status;
     item.complete = slot.status === 'done'; item.output = slot.output ?? slot.summary?.error ?? '';

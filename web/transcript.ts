@@ -92,7 +92,8 @@ class ToolRow {
     this.item = item;
     this.fingerprint = fingerprint;
     this.element.dataset.status = item.status;
-    this.dot.setAttribute('aria-label', { pending: 'Queued', running: 'Running', done: 'Complete', error: 'Failed', interrupted: 'Interrupted' }[item.status]);
+    const statusLabels = { pending: 'Queued', running: 'Running', waiting: 'Waiting', sleeping: 'Sleeping', done: 'Complete', error: 'Failed', interrupted: 'Interrupted' };
+    this.dot.setAttribute('aria-label', statusLabels[item.status]);
     this.name.textContent = label(item.name);
     const path = argument(item, 'path') || argument(item, 'file_path');
     const command = argument(item, 'command').replace(/\s+/g, ' ').trim();
@@ -106,7 +107,7 @@ class ToolRow {
     this.target.title = target.slice(0, 4096);
     const stats = item.name === 'edit' ? changeStats(patchOf(item)) : undefined;
     const status = item.status === 'done' ? (item.name === 'bash' && item.exitCode !== undefined ? `exit ${item.exitCode}` : 'Done') :
-      item.status === 'error' ? (item.exitCode !== undefined ? `exit ${item.exitCode}` : 'Failed') : item.status === 'interrupted' ? 'Stopped' : item.status === 'running' ? 'Running' : 'Queued';
+      item.status === 'error' ? (item.exitCode !== undefined ? `exit ${item.exitCode}` : 'Failed') : item.status === 'interrupted' ? 'Stopped' : statusLabels[item.status];
     this.meta.textContent = [stats && (stats.added || stats.deleted) && item.status === 'done' ? `+${stats.added} −${stats.deleted}` : '', status, duration(item.durationMs)].filter(Boolean).join(' · ');
     if (!this.touched) {
       if (item.status === 'running' && item.name === 'bash') this.element.open = true;

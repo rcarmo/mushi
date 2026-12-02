@@ -1,6 +1,6 @@
 {
   "name": "mushi-android",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "type": "module",
   "license": "GPL-3.0-only",
@@ -15,10 +15,11 @@
     "runtime:smoke": "bun run build && bun scripts/smoke-runtime.ts"
   },
   "dependencies": {
-    "@earendil-works/chord": "1.3.0",
-    "@earendil-works/pi-ai": "1.3.0",
-    "@earendil-works/pi-codemode": "1.3.0",
-    "@earendil-works/pi-durable": "1.3.0",
+    "@earendil-works/chord": "1.7.0",
+    "@earendil-works/pi-ai": "1.7.0",
+    "@earendil-works/pi-codemode": "1.7.0",
+    "@earendil-works/pi-durable": "1.7.0",
+    "@earendil-works/pi-schema": "1.7.0",
     "diff": "8.0.4",
     "highlight.js": "11.11.1",
     "htmlparser2": "10.0.0",

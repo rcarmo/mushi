@@ -46,9 +46,13 @@ export async function openAgent(directory: string, models: Models, model?: { pro
   const watch = await conversation.watch(ctx);
   // Immutable committed revisions, not an independent transcript store.
   let state = watch.value, revision = 1, transcriptRevision = 1;
-  watch.start(async value => {
-    if (value.entries !== state.entries) transcriptRevision++;
-    state = value;
+  watch.start(async update => {
+    if (update.kind === 'failed') {
+      console.error('Conversation watch:', update.error instanceof Error ? update.error.message : String(update.error));
+      return;
+    }
+    if (update.value.entries !== state.entries) transcriptRevision++;
+    state = update.value;
     revision++;
   });
   return {

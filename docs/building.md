@@ -81,7 +81,7 @@ The pinned upstream revisions are:
 | --- | --- |
 | Termux app | `8629e632fcb95da272221be327db653fb24befe9` |
 | Termux packages | `ae877f2c6a2b2318abeb43699d6ec5f619c216a6` |
-| Pi AI / durable / codemode / Chord | Explicit `1.3.0` dependencies plus `bun.lock` |
+| Pi AI / durable / codemode / schema / Chord | Explicit `1.7.0` dependencies plus `bun.lock` |
 | Android packages | `native/prebuilt-lock.aarch64.json` |
 | Optional ARM64 APK host tools | `native/apk-arm64-tools.json` |
 

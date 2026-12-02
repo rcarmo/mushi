@@ -1,7 +1,7 @@
 import { appendFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { awaitWithContext, BACKGROUND_CONTEXT as ctx } from '@earendil-works/chord/context';
-import { Type } from '@earendil-works/pi-ai';
+import { obj } from '@earendil-works/pi-schema';
 import { createModels } from '@earendil-works/pi-ai/models';
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from '@earendil-works/pi-ai/providers/faux';
 import { createRegistry, defineExtension, defineTool, Harness } from '@earendil-works/pi-durable';
@@ -10,7 +10,7 @@ import { openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite
 export async function openCrashFixture(directory: string, first: boolean) {
   const registry = createRegistry();
   registry.install(defineExtension({ name: 'test-unsafe', tools: [defineTool({
-    name: 'effect', description: 'An effect that must not be replayed', parameters: Type.Object({}), replay: 'unsafe',
+    name: 'effect', description: 'An effect that must not be replayed', parameters: obj({}), replay: 'unsafe',
     async execute(_args, _api, context) {
       await appendFile(join(directory, 'effects.txt'), 'effect\n');
       console.log('effect-started');

@@ -1,9 +1,9 @@
-import { Type } from '@earendil-works/pi-ai';
+import { int, map, obj, oneOf, opt, str, unknown } from '@earendil-works/pi-schema';
 import { defineExtension, defineTool } from '@earendil-works/pi-durable';
 import { Parser, parseFeed } from 'htmlparser2';
 
 const MAX_BODY = 1024 * 1024;
-const timeoutSchema = Type.Optional(Type.Integer({ minimum: 100, maximum: 120_000, description: 'Whole-request timeout in milliseconds (default 30000)' }));
+const timeoutSchema = opt(int({ minimum: 100, maximum: 120_000, description: 'Whole-request timeout in milliseconds (default 30000)' }));
 const result = (value: unknown) => ({ output: [{ type: 'text' as const, text: JSON.stringify(value) }], structuredOutput: JSON.parse(JSON.stringify(value)) });
 
 export function httpUrl(value: string, base?: string) {
@@ -123,16 +123,16 @@ export const NetworkTools = defineExtension({ name: 'network', tools: [
   defineTool({
     name: 'http_request',
     description: 'Make a bounded HTTP(S) request directly, without shell scripts. Returns status, selected headers and body (UTF-8 text or base64 binary). Non-2xx responses resolve with ok:false; inspect status. Optional explicit headers/body; never inherits model-provider credentials. May access local/private networks. Do not put secrets in arguments: tool arguments are persisted. Unsafe requests are not automatically replayed after interruption.',
-    parameters: Type.Object({ url: Type.String(), method: Type.Optional(Type.Union(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'].map(value => Type.Literal(value)))),
-      headers: Type.Optional(Type.Record(Type.String(), Type.String())), body: Type.Optional(Type.String({ maxLength: MAX_BODY })),
-      timeout_ms: timeoutSchema, max_bytes: Type.Optional(Type.Integer({ minimum: 1, maximum: MAX_BODY })) }),
-    structuredOutputSchema: Type.Unknown(), replay: 'unsafe',
+    parameters: obj({ url: str(), method: opt(oneOf(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'])),
+      headers: opt(map(str())), body: opt(str({ maxLength: MAX_BODY })),
+      timeout_ms: timeoutSchema, max_bytes: opt(int({ minimum: 1, maximum: MAX_BODY })) }),
+    structuredOutputSchema: unknown(), replay: 'unsafe',
     async execute(args, _api, context) { return result(await requestHttp(args, context.abortSignal)); },
   }),
   defineTool({
     name: 'web_fetch', description: 'Fetch a URL and extract readable text, title and links from HTML, or return plain text/JSON. No JS execution, browser, cookies or CAPTCHA bypass. Returns HTTP status and truncation explicitly. Use for documentation/pages, not binary downloads.',
-    parameters: Type.Object({ url: Type.String(), max_chars: Type.Optional(Type.Integer({ minimum: 100, maximum: 100_000 })), timeout_ms: timeoutSchema }),
-    structuredOutputSchema: Type.Unknown(), replay: 'unsafe',
+    parameters: obj({ url: str(), max_chars: opt(int({ minimum: 100, maximum: 100_000 })), timeout_ms: timeoutSchema }),
+    structuredOutputSchema: unknown(), replay: 'unsafe',
     async execute(args, _api, context) {
       const response = await requestHttp(args, context.abortSignal);
       if (response.encoding !== 'utf8') throw new Error('This URL returned binary content; use http_request instead');
@@ -144,8 +144,8 @@ export const NetworkTools = defineExtension({ name: 'network', tools: [
   }),
   defineTool({
     name: 'web_search', description: 'Search the public web using Bing RSS, returning titles, URLs and snippets. Best-effort public endpoint: may be blocked, rate-limited or return poor matches. An empty result is not proof nothing exists. Does not fabricate results or bypass access checks. Queries go to Bing; no API key required.',
-    parameters: Type.Object({ query: Type.String({ minLength: 1, maxLength: 2000 }), limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 10 })), timeout_ms: timeoutSchema }),
-    structuredOutputSchema: Type.Unknown(), replay: 'unsafe',
+    parameters: obj({ query: str({ minLength: 1, maxLength: 2000 }), limit: opt(int({ minimum: 1, maximum: 10 })), timeout_ms: timeoutSchema }),
+    structuredOutputSchema: unknown(), replay: 'unsafe',
     async execute(args, _api, context) {
       const url = new URL('https://www.bing.com/search'); url.searchParams.set('format', 'rss'); url.searchParams.set('q', args.query);
       const response = await requestHttp({ url: url.href, timeout_ms: args.timeout_ms }, context.abortSignal);

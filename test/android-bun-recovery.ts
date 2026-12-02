@@ -2,7 +2,7 @@
 import { appendFile, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { BACKGROUND_CONTEXT as ctx, awaitWithContext } from '@earendil-works/chord/context';
-import { Type } from '@earendil-works/pi-ai';
+import { obj } from '@earendil-works/pi-schema';
 import { createModels } from '@earendil-works/pi-ai/models';
 import { fauxProvider, fauxAssistantMessage, fauxToolCall } from '@earendil-works/pi-ai/providers/faux';
 import { createRegistry, defineExtension, defineTool, Harness } from '@earendil-works/pi-durable';
@@ -16,13 +16,13 @@ const registry = createRegistry();
 const sandbox = createAgentSandbox();
 registry.install(createCodemodeExtension({ sandbox }));
 registry.install(defineExtension({ name: 'smoke-effect', tools: [defineTool({
-  name: 'completed', description: 'Completed effect before interruption', parameters: Type.Object({}), replay: 'unsafe',
+  name: 'completed', description: 'Completed effect before interruption', parameters: obj({}), replay: 'unsafe',
   async execute() {
     await appendFile(join(directory, 'completed.txt'), 'once\n');
     return { output: [{ type: 'text', text: 'committed' }] };
   },
 }), defineTool({
-  name: 'effect', description: 'Unsafe fixture effect', parameters: Type.Object({}), replay: 'unsafe',
+  name: 'effect', description: 'Unsafe fixture effect', parameters: obj({}), replay: 'unsafe',
   async execute(_args, _api, context) {
     await appendFile(join(directory, 'effects.txt'), 'once\n');
     await awaitWithContext(new Promise(() => {}), context);

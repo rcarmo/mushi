@@ -233,6 +233,16 @@ test('live and nested progress attach to their durable calls, while missing resu
   expect(tools(view([call(1, 'lost', 'write', { path: 'a', content: 'b' })]))[0]?.status).toBe('interrupted');
 });
 
+test('parked tool calls keep their waiting and sleeping statuses', () => {
+  const value = view([call(1, 'parent', 'bash', { command: 'run' })], {
+    tools: [{ callId: 'parent', name: 'bash', status: 'waiting', taskId: 20 }],
+    nestedTools: [{ callId: 'parent/child', name: 'read', status: 'sleeping', taskId: 21, parentTaskId: 20 }],
+  });
+  const [parent] = tools(value);
+  expect(parent?.status).toBe('waiting');
+  expect(parent?.children[0]?.status).toBe('sleeping');
+});
+
 test('partial tool-call argument JSON is not assistant prose, and image payloads are not materialized into output', () => {
   const partial = view([], { run: { taskId: 10 }, generation: { message: { role: 'assistant', content: [{ type: 'text', text: 'Reading…' }, { type: 'toolCall', id: 'partial', name: 'read', arguments: { path: '<script>' } }] } } });
   const items = projectTranscript(partial);

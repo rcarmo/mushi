@@ -1,12 +1,12 @@
-import { Type } from '@earendil-works/pi-ai';
+import { bool, int, obj, opt, str, unknown } from '@earendil-works/pi-schema';
 import { defineExtension, defineTool, type ToolExecutionApi } from '@earendil-works/pi-durable';
 import { getOrThrow, type FileInfo, type FileListEntry } from '@earendil-works/pi-durable/env';
-import type { Context } from '@earendil-works/chord';
+import type { Context } from '@earendil-works/chord/context';
 import ignore, { type Ignore } from 'ignore';
 
 const result = (value: unknown) => ({ output: [{ type: 'text' as const, text: JSON.stringify(value) }], structuredOutput: JSON.parse(JSON.stringify(value)) });
-const pathSchema = Type.Optional(Type.String({ description: 'Relative or absolute path; default current workspace' }));
-const hiddenSchema = Type.Optional(Type.Boolean({ description: 'Include dotfiles (default true); .git is always excluded from recursive searches' }));
+const pathSchema = opt(str({ description: 'Relative or absolute path; default current workspace' }));
+const hiddenSchema = opt(bool({ description: 'Include dotfiles (default true); .git is always excluded from recursive searches' }));
 function envOf(api: ToolExecutionApi) {
   if (!api.env) throw new Error('No filesystem environment is configured');
   return api.env;
@@ -81,8 +81,8 @@ async function listing(api: ToolExecutionApi, path: string, hidden: boolean | un
 export const FilesystemTools = defineExtension({ name: 'filesystem', tools: [
   defineTool({
     name: 'ls', description: 'List a directory directly with entry names, kinds, sizes and modification times. Structured results, no shell required. Bounded, sorted returned page; use find for recursive glob matching.',
-    parameters: Type.Object({ path: pathSchema, limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 2000 })), hidden: hiddenSchema }),
-    structuredOutputSchema: Type.Unknown(), replay: 'safe',
+    parameters: obj({ path: pathSchema, limit: opt(int({ minimum: 1, maximum: 2000 })), hidden: hiddenSchema }),
+    structuredOutputSchema: unknown(), replay: 'safe',
     async execute(args, api, context) {
       const env = envOf(api), path = getOrThrow(await env.absolutePath(args.path ?? '.', context));
       const reader = getOrThrow(await env.openDirReader(path, context));
@@ -103,9 +103,9 @@ export const FilesystemTools = defineExtension({ name: 'filesystem', tools: [
   }),
   defineTool({
     name: 'find', description: 'Find paths by glob relative to a directory (for example **/*.ts). Returns paths and kinds without following symlinks. Respects gitignore, skips .git/node_modules, bounds listing to 10000 entries/1 MiB/10 seconds. Truncation means results are incomplete.',
-    parameters: Type.Object({ pattern: Type.String({ minLength: 1, maxLength: 500 }), path: pathSchema, hidden: hiddenSchema,
-      limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 2000 })) }),
-    structuredOutputSchema: Type.Unknown(), replay: 'safe',
+    parameters: obj({ pattern: str({ minLength: 1, maxLength: 500 }), path: pathSchema, hidden: hiddenSchema,
+      limit: opt(int({ minimum: 1, maximum: 2000 })) }),
+    structuredOutputSchema: unknown(), replay: 'safe',
     async execute(args, api, context) {
       const files = await listing(api, args.path ?? '.', args.hidden, context);
       const glob = new Bun.Glob(args.pattern), limit = args.limit ?? 200;
@@ -115,10 +115,10 @@ export const FilesystemTools = defineExtension({ name: 'filesystem', tools: [
   }),
   defineTool({
     name: 'grep', description: 'Search file contents for a literal string (not a regex), returning path, 1-based line and text. Optional case-insensitive matching and relative-path glob. Skips binary files, symlinks and .git/node_modules; respects gitignore. Reads at most 512 KiB/file and 8 MiB total; returns explicit incomplete/truncation counts. No shell or host regex evaluation.',
-    parameters: Type.Object({ pattern: Type.String({ minLength: 1, maxLength: 2000 }), path: pathSchema,
-      glob: Type.Optional(Type.String({ maxLength: 500 })), ignore_case: Type.Optional(Type.Boolean()), hidden: hiddenSchema,
-      limit: Type.Optional(Type.Integer({ minimum: 1, maximum: 1000 })) }),
-    structuredOutputSchema: Type.Unknown(), replay: 'safe',
+    parameters: obj({ pattern: str({ minLength: 1, maxLength: 2000 }), path: pathSchema,
+      glob: opt(str({ maxLength: 500 })), ignore_case: opt(bool()), hidden: hiddenSchema,
+      limit: opt(int({ minimum: 1, maximum: 1000 })) }),
+    structuredOutputSchema: unknown(), replay: 'safe',
     async execute(args, api, context) {
       if (args.pattern.includes('\n') || args.pattern.includes('\r')) throw new Error('grep matches one line at a time; pattern must not contain newlines');
       const env = envOf(api), files = await listing(api, args.path ?? '.', args.hidden, context);

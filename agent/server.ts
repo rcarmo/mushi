@@ -41,7 +41,7 @@ try {
 } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
 const agent = await openAgent(directory, models, config);
 const epoch = crypto.randomUUID();
-void agent.harness.closed.then(end => { if (end.reason === 'failed') process.exit(1); });
+void agent.harness.closed.then(end => { if (end.kind === 'failed') process.exit(1); });
 if (config) {
   await agent.conversation.configure({ model: { provider: config.provider, modelId: config.modelId } }, ctx);
   if (await isConfigured(config)) agent.resume();
