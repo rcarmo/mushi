@@ -265,5 +265,11 @@ by the lock digest) and set the repository Actions variable
 and SHA-256 of every archive, regardless of source. Without a configured mirror,
 a cache miss uses the live Termux repositories.
 
+To attach a tagged build to a GitHub Release, create a draft for the existing
+`vX.Y.Z` tag, then run [Stage release assets](../.github/workflows/release.yml)
+with that tag and the successful Android workflow run ID. It checks the tag's
+commit and artifact checksum before attaching the two files. Review the draft
+and publish it separately.
+
 CI does not run Android device or live-provider tests. See [Testing](testing.md)
 for Android runtime verification.
