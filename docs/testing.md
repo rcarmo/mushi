@@ -82,6 +82,18 @@ during updates. Verify malicious HTML stays inert, remote images do not load and
 external links remain confirmation-gated on Android. A browser preview cannot
 fully validate Android clipboard, external browser or native bridge behavior.
 
+### Localized transcript profiling
+
+Build the UI, then run `scripts/profile-ui.mjs` with Playwright and a local Chromium executable. Playwright can live outside the project: point `MUSHI_PLAYWRIGHT_MODULE` at its module and `MUSHI_CHROMIUM` at the browser executable if they are not at the script's defaults.
+
+```sh
+bun run build
+bun scripts/profile-ui.mjs --turns=240 --mode=idle --duration-ms=6000
+bun scripts/profile-ui.mjs --turns=240 --mode=stream --duration-ms=6000
+```
+
+The fixture mixes English and Japanese, ruby annotations, Markdown and code. It uses no credentials, provider or Android device. The profiler measures first visible rows, long tasks, heap, poll cadence and JSON reply bytes. Use `--turns=6` to compare builds with the same 12 visible entries; the long fixture compares an old full render with the bounded first page. Run profiles consecutively on a constrained host.
+
 ## Actual Android/Bionic Bun smoke tests
 
 ```sh

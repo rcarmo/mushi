@@ -17,7 +17,7 @@ def elf(arch):
     return bytes(data) + b'SYNTHETIC TEST FIXTURE ' + PREFIX.encode()
 
 
-def bootstrap(directory: Path, arch='aarch64'):
+def bootstrap(directory: Path, arch='aarch64', lock_sha=None):
     directory.mkdir(parents=True, exist_ok=True)
     path = directory / f'bootstrap-{arch}.zip'
     with zipfile.ZipFile(path, 'w') as z:
@@ -25,7 +25,11 @@ def bootstrap(directory: Path, arch='aarch64'):
             z.writestr(f'bin/{binary}', elf(arch))
         z.writestr('bin/pkg', b'#!/bin/sh\necho original pkg\n')
         z.writestr('etc/apt/sources.list', '# offline\n')
-        z.writestr('etc/mushi/native.json', json.dumps({'applicationId': 'io.carmo.mushi', 'prefix': PREFIX, 'architecture': arch, 'runtimeExecutable': 'bun', 'runtimePackages': ['bun', 'git', 'ca-certificates']}))
+        metadata = {'applicationId': 'io.carmo.mushi', 'prefix': PREFIX, 'architecture': arch,
+                    'runtimeExecutable': 'bun', 'runtimePackages': ['bun', 'git', 'ca-certificates']}
+        if lock_sha is not None:
+            metadata['lockSha256'] = lock_sha
+        z.writestr('etc/mushi/native.json', json.dumps(metadata))
     return path
 
 

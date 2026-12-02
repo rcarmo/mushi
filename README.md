@@ -3,7 +3,7 @@
 <img src="web/mushi.svg" alt="Mushi firefly logo" width="64" height="64">
 
 An opinionated Android coding agent built on `@earendil-works/pi-durable@1.3.0`, with a local
-WebView UI and a signed Termux ARM64 **Bun 1.4.3** runtime.
+WebView UI and a pinned Termux ARM64 **Bun** runtime built from signed package metadata.
 
 - Durable SQLite conversations, interrupted-task recovery and coding tools.
 - Filesystem, shell, HTTP, page extraction, web search and QuickJS codemode.
@@ -47,6 +47,9 @@ compatibility; this is a development project, not a Play Store-ready build.
 See [building](docs/building.md) for ARM64 host setup, signing and lock updates.
 
 ## Use and limitations
+
+[GitHub Releases](https://github.com/rcarmo/mushi/releases) provides ARM64 debug
+APKs and checksum files. These builds do not use a production signing key.
 
 Install the APK, open Mushi, tap **Start**, then choose a provider and model in
 **Settings**. Device login requires approval on the provider's fixed verification

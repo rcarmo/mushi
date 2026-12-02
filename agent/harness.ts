@@ -44,11 +44,17 @@ export async function openAgent(directory: string, models: Models, model?: { pro
   }, ctx);
   const conversation = await harness.root(ctx, { agent: { model, cwd: workspace } });
   const watch = await conversation.watch(ctx);
-  // An immutable committed revision, not an independent transcript store.
-  let state = watch.value;
-  watch.start(async value => { state = value; });
+  // Immutable committed revisions, not an independent transcript store.
+  let state = watch.value, revision = 1, transcriptRevision = 1;
+  watch.start(async value => {
+    if (value.entries !== state.entries) transcriptRevision++;
+    state = value;
+    revision++;
+  });
   return {
-    harness, conversation, get state() { return state; },
+    harness, conversation,
+    get state() { return state; }, get revision() { return revision; },
+    get transcriptRevision() { return transcriptRevision; },
     resume() { harness.resume(); },
     async close() {
       await watch.stop();

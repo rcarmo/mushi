@@ -26,15 +26,19 @@ import java.util.HashSet;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /** Bundled UI only. Model text is rendered as text, never executable HTML. */
 public final class MushiActivity extends Activity {
     private static final String ORIGIN = "https://mushi.invalid";
+    private static final Pattern STATE_QUERY = Pattern.compile("/api/state(?:\\?epoch=([A-Za-z0-9-]{1,80})&revision=([0-9]{1,12}))?");
+    private static final Pattern TRANSCRIPT_QUERY = Pattern.compile("/api/transcript\\?epoch=([A-Za-z0-9-]{1,80})&revision=([0-9]{1,12})(?:&before=([0-9]{1,12}))?");
     private WebView web;
     private final ExecutorService io = Executors.newFixedThreadPool(3);
     private volatile boolean destroyed;
     private final Set<String> routes = new HashSet<>(Arrays.asList(
-        "GET /api/state", "GET /api/models", "POST /api/config", "POST /api/submit",
+        "GET /api/state", "GET /api/transcript", "GET /api/models", "POST /api/config", "POST /api/submit",
         "POST /api/abort", "POST /api/reset", "GET /api/auth", "POST /api/auth/start",
         "POST /api/auth/cancel", "POST /api/auth/logout"));
 
@@ -206,7 +210,11 @@ public final class MushiActivity extends Activity {
                         }
                         result = new JSONObject().put("text", tail).toString();
                     } else {
-                        if (!routes.contains(method + " " + path)) throw new IOException("Forbidden route");
+                        int query = path.indexOf('?');
+                        String routePath = query < 0 ? path : path.substring(0, query);
+                        String route = method + " " + routePath;
+                        if (!routes.contains(route) || (query >= 0 && !validDaemonPath(path, routePath)) ||
+                            (query < 0 && "GET /api/transcript".equals(route))) throw new IOException("Forbidden route");
                         result = socketRequest(method, path, req.optJSONObject("body") == null ? "{}" : req.getJSONObject("body").toString());
                     }
                     response.put("value", new org.json.JSONTokener(result).nextValue());
@@ -217,6 +225,22 @@ public final class MushiActivity extends Activity {
                 runOnUiThread(() -> { if (!destroyed) web.evaluateJavascript(script, null); });
             });
         }
+    }
+
+    private static boolean validDaemonPath(String path, String base) {
+        if (path.length() > 180 || !path.chars().allMatch(c -> c >= 0x21 && c <= 0x7e)) return false;
+        Pattern pattern = "/api/state".equals(base) ? STATE_QUERY : "/api/transcript".equals(base) ? TRANSCRIPT_QUERY : null;
+        if (pattern == null) return false;
+        Matcher match = pattern.matcher(path);
+        if (!match.matches()) return false;
+        for (int i = 2; i <= match.groupCount(); i++) {
+            String number = match.group(i);
+            if (number != null) {
+                try { if (Long.parseLong(number) > 999_999_999_999L) return false; }
+                catch (NumberFormatException e) { return false; }
+            }
+        }
+        return true;
     }
 
     static String socketRequest(String method, String path, String body) throws IOException {

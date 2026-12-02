@@ -1,6 +1,6 @@
 {
   "name": "mushi-android",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "license": "GPL-3.0-only",
@@ -23,7 +23,7 @@
     "highlight.js": "11.11.1",
     "htmlparser2": "10.0.0",
     "ignore": "7.0.5",
-    "markdown-it": "14.3.0"
+    "markdown-it": "14.3.3"
   },
   "devDependencies": {
     "@types/bun": "^1.3.0",

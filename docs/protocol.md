@@ -12,7 +12,9 @@ Do not expose it through a network proxy or treat it as a multi-user service.
 [`agent/server.ts`](../agent/server.ts) is authoritative. It requires Bun,
 `MUSHI_HOME` and ownership established by the startup script's lifetime lock.
 Most POST mutations are queued in arrival order; shutdown is separate. Reads may
-observe a different committed revision than a later mutation.
+observe a different committed revision than a later mutation. State and page
+revisions are process-local monotonic counters; pages also require a random
+epoch so a restart cannot be mistaken for the same snapshot.
 
 - Request JSON must be an object, not an array; the body limit is 64 KiB.
 - Responses have `Content-Type: application/json`, explicit `Content-Length`,
@@ -27,7 +29,8 @@ observe a different committed revision than a later mutation.
 
 | Method and path | Request | Response / effect |
 | --- | --- | --- |
-| `GET /api/state` | None | `{ view, configured, authBusy, runtime, model }`; `view` is the committed SDK conversation view |
+| `GET /api/state?epoch=…&revision=…` | Current revision (optional) | Status plus epoch/revision counters and a bounded view; an identical revision returns `unchanged: true` without the view |
+| `GET /api/transcript?epoch=…&revision=…&before=…&limit=…` | Transcript revision, optional position cursor and limit | Revision-pinned bounded active entries; HTTP 409 if entries changed |
 | `GET /api/models` | None | Array of `{ provider, modelId, name }`; Copilot entries are filtered after account authentication |
 | `GET /api/auth` | None | Public provider/login status, never credentials |
 | `POST /api/auth/start` | `{ provider }` | Begins supported device login and returns public auth status |
@@ -49,6 +52,39 @@ Submitting requires an authenticated available model and no pending device flow.
 The daemon's provider/model catalog is not equivalent to a guaranteed entitlement
 on every account.
 
+### Bounded transcript pages
+
+`/api/state` never transfers transcript entries. `view` contains the conversation
+identity and bounded built-in documents, together with `docsTruncated`. The
+client sends the returned daemon `revision` on the next poll. Status,
+authentication and selected-model fields still accompany an unchanged poll even
+when `view` is omitted.
+
+Transcript `revision` advances only when the SDK watch's entry array changes;
+live-document progress does not invalidate an entry page. Pages are positional
+cursors over the **active SDK view**, not an independent archive: a head marker
+from reset/compaction can remove older entries from the active context. The
+response contains `start`, `end`, `total`, `hasMore` and a maximum of 12 entries.
+Each page item is `{ entry, truncated }`. A caller loading backward can request
+`before` equal to the previous page's `start`, but must retry from current state
+when the endpoint returns 409. The state also reports an active-view `boundary`
+derived from its first entry; a new compaction/reset boundary discards UI ranges
+even when the daemon and numeric revision happen to match after restart. The
+page epoch prevents a restarted daemon from reusing an old cursor.
+
+Individual entries are capped at 128 KiB, image bytes are omitted, strings are
+bounded, and live documents share a 256 KiB cap. Queue state is independently
+projected as `{ count, items: [] }`, while live run controls and each tool slot
+receive separate bounds so large output cannot hide queued work or run status.
+Truncated text ends with a visible marker. A complete JSON response is rejected
+above 4 MiB. These are
+transfer/display bounds only: the daemon does not shorten or rewrite durable
+conversation history. The UI keeps at most 96 loaded entries for the current
+WebView lifetime and exposes “Load earlier history” plus “Return to latest” for
+bounded history-window navigation. Pages are merged by active-view position,
+not numeric durable ID, and in-flight pages are accepted only for the matching
+epoch, revision and boundary. Compaction and reset semantics remain SDK-owned.
+
 ### Stable submissions
 
 ```json
@@ -69,9 +105,9 @@ observe subsequent committed state for results.
 
 `runtime` reports engine `bun` and its version; `model` is the selected
 `{ provider, modelId }` or null. `configured` checks usable auth and model
-availability, not merely whether config exists. The view includes user/model/tool
-content and must be treated as potentially sensitive even though status routes
-do not intentionally export stored credentials.
+availability, not merely whether config exists. Transcript and live document
+content can be sensitive even though status routes do not intentionally export
+stored credentials.
 
 Do not build another independent transcript by appending every polled snapshot.
 Use the committed identities and projection logic in `web/transcript-model.ts`.
@@ -94,7 +130,8 @@ alphanumeric/hyphen strings, 1–80 characters. Java replies by invoking
 `window.mushiReply(id, { value })` or `window.mushiReply(id, { error })` with
 JSON-escaped values. The UI maintains request promises and a timeout map.
 
-The bridge only forwards the explicit daemon-route allowlist; `/api/shutdown`
+The bridge only forwards the explicit daemon-route allowlist; query parameters
+are accepted only on an allowlisted base path. `/api/shutdown`
 is not exposed to page content and is used by native lifecycle code instead.
 It also implements
 these local actions in

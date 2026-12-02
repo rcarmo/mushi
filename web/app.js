@@ -1,5 +1,6 @@
 'use strict';
 import { TranscriptRenderer } from './transcript.ts';
+import { TranscriptPages, statePath } from './transcript-pages.ts';
 const $ = id => document.getElementById(id);
 const transcript = new TranscriptRenderer($('transcript'), {
   copy: async text => {
@@ -9,8 +10,12 @@ const transcript = new TranscriptRenderer($('transcript'), {
   openLink: url => action(() => request('/native/open-link', 'POST', { url })),
 });
 const pending = new Map();
-let connected = false, configured = false, catalog = [], lastView = '', sending = false, currentModel;
+let connected = false, configured = false, catalog = [], sending = false, currentModel;
 let authState, authBusy = false, authFingerprint = '';
+let stateEpoch = '', stateRevision = -1;
+let conversation = { id: 1 }, docs = {}, docsTruncated = false;
+let transcriptLoading = false;
+const transcriptPages = new TranscriptPages();
 const deviceProvider = provider => provider === 'openai-codex' || provider === 'github-copilot';
 const pendingLogin = login => login && ['starting', 'waiting', 'authorizing'].includes(login.phase);
 window.mushiError = text => { $('notice').textContent = text; $('notice').hidden = false; };
@@ -33,24 +38,70 @@ async function action(fn) {
   try { await fn(); $('notice').hidden = true; }
   catch (error) { window.mushiError(error.message); }
 }
-function render(view) {
-  const live = view.docs['pi.live'] || {}, inbox = view.docs['pi.inbox']?.items || [];
-  const serialized = JSON.stringify(view);
-  if (serialized === lastView) return;
-  lastView = serialized;
-  const nearBottom = window.innerHeight + window.scrollY >= document.body.scrollHeight - 130;
-  transcript.render(view);
-  const running = (live.tools || []).filter(tool => tool.status === 'running');
-  $('status').textContent = live.run ? running.length ? `Running ${running.map(tool => tool.name).join(', ')}` : 'Working…' : 'Ready';
-  $('queue').hidden = !inbox.length;
-  $('queue').textContent = inbox.length ? `${inbox.length} queued` : '';
-  const retry = live.generation?.retry;
-  const activity = retry ? `Retrying after: ${retry.error}` : live.generation?.deferred ? 'Waiting for a response…' :
-    live.compactions?.length ? 'Compacting the conversation…' : live.compactionFailure?.error || '';
+function currentView() { return { conversation, entries: transcriptPages.entries, docs }; }
+function renderStatus() {
+  const rawLive = docs['pi.live'], live = rawLive && typeof rawLive === 'object' && !Array.isArray(rawLive) ? rawLive : {};
+  const rawInbox = docs['pi.inbox'], inbox = rawInbox && typeof rawInbox === 'object' && !Array.isArray(rawInbox) ? rawInbox : {};
+  const tools = Array.isArray(live.tools) ? live.tools : [];
+  const compactions = Array.isArray(live.compactions) ? live.compactions : [];
+  const generation = live.generation && typeof live.generation === 'object' && !Array.isArray(live.generation) ? live.generation : {};
+  const failure = live.compactionFailure && typeof live.compactionFailure === 'object' ? live.compactionFailure : {};
+  const running = tools.filter(tool => tool && typeof tool === 'object' && tool.status === 'running');
+  $('status').textContent = live.run ? running.length ? `Running ${running.map(tool => typeof tool.name === 'string' ? tool.name : 'tool').join(', ')}` : 'Working…' : 'Ready';
+  const queued = Number.isInteger(inbox?.count) ? inbox.count : Array.isArray(inbox?.items) ? inbox.items.length : 0;
+  $('queue').hidden = !queued;
+  $('queue').textContent = queued ? `${queued} queued` : '';
+  const retry = generation.retry && typeof generation.retry === 'object' ? generation.retry : undefined;
+  const activity = retry ? `Retrying after: ${retry.error}` : generation.deferred ? 'Waiting for a response…' :
+    compactions.length ? 'Compacting the conversation…' : typeof failure.error === 'string' ? failure.error : '';
   $('tasks').hidden = !activity;
   $('activity').textContent = activity;
   $('abort').disabled = !live.run;
+}
+function renderView() {
+  const nearBottom = window.innerHeight + window.scrollY >= document.body.scrollHeight - 130;
+  transcript.render(currentView());
+  $('loadEarlier').hidden = !transcriptPages.hasEarlier;
+  $('loadEarlier').disabled = transcriptLoading;
+  $('loadLatest').hidden = transcriptPages.hasLatest;
+  $('loadLatest').disabled = transcriptLoading;
+  $('historyNotice').hidden = !docsTruncated && !transcriptPages.hasEarlier && !transcriptPages.hasTruncated && transcriptPages.hasLatest;
+  $('historyNotice').textContent = docsTruncated ? 'Some live details are truncated for transport.' : transcriptPages.hasTruncated ? 'One or more displayed entries are truncated for transport.' : transcriptPages.hasEarlier ? 'Older active history remains on this device.' : !transcriptPages.hasLatest ? 'Showing an older bounded history window.' : '';
+  renderStatus();
   if (nearBottom) window.scrollTo(0, document.body.scrollHeight);
+}
+function transcriptQuery(token, before) {
+  const query = new URLSearchParams({ epoch: token.epoch, revision: String(token.revision) });
+  if (before !== undefined) query.set('before', String(before));
+  return `/api/transcript?${query}`;
+}
+async function syncTranscript(state) {
+  const token = transcriptPages.observe(state);
+  if (!transcriptPages.needsLatest()) return true;
+  const page = await request(transcriptQuery(token));
+  return transcriptPages.accept(page, token);
+}
+async function loadLatest() {
+  if (transcriptLoading) return;
+  transcriptLoading = true; $('loadLatest').disabled = true;
+  try {
+    const token = transcriptPages.token();
+    const page = await request(transcriptQuery(token));
+    if (transcriptPages.replaceLatest(page, token)) renderView();
+  } finally { transcriptLoading = false; $('loadLatest').disabled = transcriptPages.hasLatest; }
+}
+async function loadEarlier() {
+  if (transcriptLoading || !transcriptPages.hasEarlier) return;
+  transcriptLoading = true; $('loadEarlier').disabled = true;
+  const height = document.body.scrollHeight;
+  const token = transcriptPages.token(), cursor = transcriptPages.oldest;
+  try {
+    const page = await request(transcriptQuery(token, cursor));
+    if (transcriptPages.accept(page, token)) renderView();
+  } finally {
+    transcriptLoading = false; $('loadEarlier').disabled = !transcriptPages.hasEarlier;
+    window.scrollBy(0, document.body.scrollHeight - height);
+  }
 }
 function fillModels(selected) {
   $('model').replaceChildren();
@@ -126,21 +177,44 @@ async function flushOutbox() {
   finally { sending = false; $('send').disabled = !!localStorage.getItem('mushi.outbox'); }
 }
 async function poll() {
+  let state;
   try {
-    const state = await request('/api/state');
-    connected = true; configured = state.configured; currentModel = state.model; authBusy = state.authBusy;
-    $('start').hidden = true; $('stop').hidden = false;
-    $('send').disabled = sending || !!localStorage.getItem('mushi.outbox') || !configured || authBusy;
-    $('modelLabel').textContent = state.model ? (catalog.find(model => model.provider === state.model.provider && model.modelId === state.model.modelId)?.name || state.model.modelId) : 'Choose a model in Settings';
-    render(state.view);
-    if (!$('settings').hidden || authBusy || pendingLogin(authState?.login)) await refreshAuth();
-    await flushOutbox();
+    state = await request(statePath(stateEpoch, stateRevision));
   } catch (error) {
-    connected = false; lastView = '';
+    connected = false; stateEpoch = ''; stateRevision = -1;
     $('status').textContent = 'Stopped';
     $('start').hidden = false; $('stop').hidden = true;
     $('send').disabled = true;
-  } finally { setTimeout(poll, connected ? 750 : 2500); }
+    setTimeout(poll, 2500); return;
+  }
+  connected = true; configured = state.configured; currentModel = state.model; authBusy = state.authBusy;
+  $('start').hidden = true; $('stop').hidden = false;
+  $('send').disabled = sending || !!localStorage.getItem('mushi.outbox') || !configured || authBusy;
+  $('modelLabel').textContent = state.model ? (catalog.find(model => model.provider === state.model.provider && model.modelId === state.model.modelId)?.name || state.model.modelId) : 'Choose a model in Settings';
+  try {
+    const authUpdate = (async () => {
+      try { if (!$('settings').hidden || authBusy || pendingLogin(authState?.login)) await refreshAuth(); }
+      catch (error) { window.mushiError(error.message); }
+    })();
+    const outboxUpdate = (async () => {
+      try { await flushOutbox(); }
+      catch (error) { window.mushiError(error.message); }
+    })();
+    let transcriptReady = state.unchanged;
+    if (!state.unchanged) {
+      conversation = state.view.conversation; docs = state.view.docs; docsTruncated = !!state.view.docsTruncated;
+      try { renderStatus(); }
+      catch (error) { $('status').textContent = 'Transcript status unavailable'; window.mushiError(error.message); }
+      try {
+        transcriptReady = await syncTranscript(state);
+      } catch (error) { window.mushiError(`Transcript unavailable: ${error.message}`); }
+      try { renderView(); }
+      catch (error) { $('status').textContent = 'Transcript display unavailable'; window.mushiError(error.message); }
+    }
+    if (transcriptReady) { stateEpoch = state.epoch; stateRevision = state.revision; }
+    await Promise.all([authUpdate, outboxUpdate]);
+    // Docs-only commits and accepted transcript pages are rendered only once above.
+  } finally { setTimeout(poll, 750); }
 }
 $('start').onclick = () => action(async () => {
   $('start').disabled = true;
@@ -195,5 +269,7 @@ $('abort').onclick = () => action(() => request('/api/abort', 'POST'));
 $('reset').onclick = () => action(async () => {
   if (confirm('Start a new model context? Stored history is retained.')) await request('/api/reset', 'POST');
 });
+$('loadEarlier').onclick = () => action(loadEarlier);
+$('loadLatest').onclick = () => action(loadLatest);
 $('send').disabled = true;
 void poll();

@@ -58,37 +58,48 @@ export function projectTranscript(view: ConversationView): TranscriptItem[] {
   const results = new Map<number, ToolItem[]>();
   const live = (view.docs['pi.live'] ?? {}) as LiveState;
   for (const entry of view.entries) {
-    for (const [index, message] of (entry.model ?? []).entries()) {
+    const model = Array.isArray(entry.model) ? entry.model : [];
+    for (const [index, raw] of model.entries()) {
+      const message = object(raw);
+      const role = message.role;
+      if (typeof role !== 'string' || !['system', 'user', 'assistant', 'toolResult'].includes(role)) continue;
       const key = `${entry.id}:${index}`;
-      if (message.role === 'system') continue;
-      if (message.role === 'toolResult') {
+      if (role === 'system') continue;
+      if (role === 'toolResult') {
+        if (typeof message.toolCallId !== 'string' || !Array.isArray(message.content)) continue;
+        const typed = { ...message, role: 'toolResult', toolCallId: message.toolCallId, content: message.content } as unknown as ToolResultMessage;
         const candidates = calls.get(message.toolCallId) ?? [];
         let item = [...candidates].reverse().find(call => !call.complete);
-        if (!item) { item = tool(`result:${key}`, message.toolCallId, message.toolName || 'tool', {}); items.push(item); }
-        applyResult(item, message, diagnostics(object(entry.data).diagnostics), entry.id);
+        if (!item) { item = tool(`result:${key}`, message.toolCallId, typeof message.toolName === 'string' ? message.toolName : 'tool', {}); items.push(item); }
+        applyResult(item, typed, diagnostics(object(entry.data).diagnostics), entry.id);
         results.set(entry.id, [...(results.get(entry.id) ?? []), item]);
-      } else if (message.role === 'user') {
-        const text = contentText(message.content);
+      } else if (role === 'user') {
+        if (typeof message.content !== 'string' && !Array.isArray(message.content)) continue;
+        const text = contentText(message.content as Message['content']);
         if (text) items.push({ kind: entry.kind === 'pi.compaction' ? 'thinking' : 'message', id: `message:${key}`, role: 'user', text, live: false,
           ...(entry.kind === 'pi.compaction' ? { label: 'Context summary' } : {}) });
       } else {
+        if (!Array.isArray(message.content)) continue;
         let block = 0;
-        for (const part of message.content) {
+        for (const rawPart of message.content) {
+          const part = object(rawPart);
           const id = `${key}:${block++}`;
-          if (part.type === 'text' && part.text) items.push({ kind: 'message', id: `message:${id}`, role: 'assistant', text: part.text, live: false });
-          else if (part.type === 'thinking' && part.thinking) items.push({ kind: 'thinking', id: `thinking:${id}`, role: 'assistant', text: part.thinking, live: false });
-          else if (part.type === 'toolCall') {
+          if (part.type === 'text' && typeof part.text === 'string' && part.text) items.push({ kind: 'message', id: `message:${id}`, role: 'assistant', text: part.text, live: false });
+          else if (part.type === 'thinking' && typeof part.thinking === 'string' && part.thinking) items.push({ kind: 'thinking', id: `thinking:${id}`, role: 'assistant', text: part.thinking, live: false });
+          else if (part.type === 'toolCall' && typeof part.id === 'string' && typeof part.name === 'string') {
             const item = tool(`tool:${id}`, part.id, part.name, part.arguments);
             calls.set(part.id, [...(calls.get(part.id) ?? []), item]); items.push(item);
           }
         }
-        if (message.errorMessage) items.push({ kind: 'message', id: `error:${key}`, role: 'assistant', text: '', live: false, error: message.errorMessage });
+        if (typeof message.errorMessage === 'string' && message.errorMessage) items.push({ kind: 'message', id: `error:${key}`, role: 'assistant', text: '', live: false, error: message.errorMessage });
       }
     }
   }
   const tasks = new Map<number, ToolItem>();
   const activeCalls = new Set<ToolItem>();
-  for (const slot of live.tools ?? []) {
+  for (const rawSlot of Array.isArray(live.tools) ? live.tools : []) {
+    const slot = rawSlot;
+    if (!slot || typeof slot !== 'object' || typeof slot.callId !== 'string' || typeof slot.name !== 'string' || !['pending', 'running', 'done'].includes(slot.status)) continue;
     const candidates = calls.get(slot.callId) ?? [];
     let item = slot.entry === undefined ? undefined : results.get(slot.entry)?.find(item => item.callId === slot.callId);
     item ??= [...candidates].reverse().find(call => !call.complete);
@@ -106,7 +117,9 @@ export function projectTranscript(view: ConversationView): TranscriptItem[] {
       item.status = 'interrupted'; item.note = 'No result available.';
     }
   }
-  for (const slot of live.nestedTools ?? []) {
+  for (const rawSlot of Array.isArray(live.nestedTools) ? live.nestedTools : []) {
+    const slot = rawSlot;
+    if (!slot || typeof slot !== 'object' || typeof slot.callId !== 'string' || typeof slot.name !== 'string' || !['pending', 'running', 'done'].includes(slot.status) || typeof slot.parentTaskId !== 'number') continue;
     const item = tool(`nested:${slot.taskId}`, slot.callId, slot.name, slot.arguments);
     item.status = slot.status === 'done' ? slot.summary?.isError ? 'error' : 'done' : slot.status;
     item.complete = slot.status === 'done'; item.output = slot.output ?? slot.summary?.error ?? '';
@@ -117,12 +130,13 @@ export function projectTranscript(view: ConversationView): TranscriptItem[] {
     tasks.set(slot.taskId, item);
   }
   const partial = live.generation?.message as AssistantMessage | undefined;
-  if (partial) {
+  if (partial && Array.isArray(partial.content)) {
     let index = 0;
-    for (const part of partial.content) {
+    for (const rawPart of partial.content) {
+      const part = object(rawPart);
       const id = `partial:${live.run?.taskId ?? 'generation'}:${index++}`;
-      if (part.type === 'text' && part.text) items.push({ kind: 'message', id, role: 'assistant', text: part.text, live: true });
-      else if (part.type === 'thinking' && part.thinking) items.push({ kind: 'thinking', id, role: 'assistant', text: part.thinking, live: true });
+      if (part.type === 'text' && typeof part.text === 'string' && part.text) items.push({ kind: 'message', id, role: 'assistant', text: part.text, live: true });
+      else if (part.type === 'thinking' && typeof part.thinking === 'string' && part.thinking) items.push({ kind: 'thinking', id, role: 'assistant', text: part.thinking, live: true });
     }
     // Partial tool-call JSON isn't a message. Its authoritative card appears
     // when the call is committed, then follows slot progress/result commits.

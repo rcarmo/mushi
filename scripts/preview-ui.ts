@@ -17,7 +17,9 @@ const view = {
 const fixture = `window.previewView=${JSON.stringify(view).replace(/</g, '\\u003c')};
 window.previewCalls=[];
 window.MushiNative={postMessage(raw){const req=JSON.parse(raw);window.previewCalls.push(req);let value={};
-if(req.path==='/api/state')value={view:window.previewView,configured:false,authBusy:false,runtime:{engine:'bun',version:'1.4.3'},model:{provider:'openai-codex',modelId:'gpt-5'}};
+const url=new URL(req.path,'https://mushi.invalid');
+if(url.pathname==='/api/state')value={epoch:'preview',revision:1,transcriptRevision:1,transcript:{total:window.previewView.entries.length,pageLimit:12,boundary:JSON.stringify(window.previewView.entries.length?[window.previewView.entries[0].id,window.previewView.entries[0].head??null]:[]) },view:{conversation:window.previewView.conversation,docs:window.previewView.docs,docsTruncated:false},configured:false,authBusy:false,runtime:{engine:'bun',version:'1.4.5'},model:{provider:'openai-codex',modelId:'gpt-5'}};
+else if(url.pathname==='/api/transcript'){const limit=Math.max(1,Math.min(12,Number(url.searchParams.get('limit')||12)));const before=url.searchParams.has('before')?Number(url.searchParams.get('before')):window.previewView.entries.length;const end=Math.max(0,Math.min(window.previewView.entries.length,before));const start=Math.max(0,end-limit);value={epoch:'preview',revision:1,start,end,total:window.previewView.entries.length,hasMore:start>0,entries:window.previewView.entries.slice(start,end).map(entry=>({entry,truncated:false}))};}
 else if(req.path==='/api/auth')value={providers:[],login:null};
 else if(req.path==='/api/models')value=[];
 queueMicrotask(()=>window.mushiReply(req.id,{value}));}};`;

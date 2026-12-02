@@ -63,11 +63,8 @@ def replace_file(path, content, mode=0o600):
     path.chmod(mode)
 
 
-def compile_bridge(arch, runtime, ndk):
+def bridge_tools(ndk):
     toolchain = ndk / 'toolchains/llvm/prebuilt/linux-x86_64'
-    versions = sorted((toolchain / 'lib/clang').iterdir())
-    if len(versions) != 1:
-        raise ValueError('Expected one NDK compiler resource directory')
     compiler = os.environ.get('MUSHI_RUNTIME_CC')
     if not compiler:
         compiler = str(toolchain / 'bin/clang') if platform.machine() == 'x86_64' else shutil.which('clang-21')
@@ -76,6 +73,27 @@ def compile_bridge(arch, runtime, ndk):
     linker = os.environ.get('MUSHI_RUNTIME_LD') or (str(toolchain / 'bin/ld.lld') if platform.machine() == 'x86_64' else shutil.which('ld.lld-21'))
     if not linker:
         raise ValueError('Install native lld-21 or set MUSHI_RUNTIME_LD')
+    return toolchain, compiler, linker
+
+
+def build_input_digest(arch, ndk):
+    _, compiler, linker = bridge_tools(ndk)
+    files = [ROOT / 'native' / name for name in (
+        'exec-prefix.c', 'assemble-prebuilt.py', 'prebuilt-runtime.py', 'build-config.json', f'prebuilt-lock.{arch}.json')]
+    files.append(ndk / 'source.properties')
+    inputs = {
+        'files': {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in files},
+        'ndkPath': str(ndk), 'python': platform.python_version(),
+        'tools': [(tool, subprocess.check_output([tool, '--version'], text=True)) for tool in (compiler, linker, 'patchelf')],
+    }
+    return hashlib.sha256(json.dumps(inputs, sort_keys=True).encode()).hexdigest()
+
+
+def compile_bridge(arch, runtime, ndk):
+    toolchain, compiler, linker = bridge_tools(ndk)
+    versions = sorted((toolchain / 'lib/clang').iterdir())
+    if len(versions) != 1:
+        raise ValueError('Expected one NDK compiler resource directory')
     source = ROOT / 'native/exec-prefix.c'
     output = runtime / 'lib/libmushi-exec.so'
     command = [compiler, '--target=' + TRIPLES[arch], '--sysroot=' + str(toolchain / 'sysroot'),
@@ -107,17 +125,24 @@ def relocate_tree(runtime):
             dynamic = subprocess.run(['patchelf', '--print-rpath', str(path)], capture_output=True)
             if dynamic.returncode:
                 continue
-            # Bun links only Android system libc/m/dl and needs no relocation
-            # of its own ELF. Avoid rewriting the large runtime unnecessarily.
-            if relative != 'bin/bun':
-                subprocess.run(['patchelf', '--page-size', '16384', '--set-rpath', RUNPATH, str(path)], check=True)
             needed = subprocess.check_output(['patchelf', '--print-needed', str(path)], text=True).splitlines()
-            if relative == 'bin/bun' and any(name not in ('libc.so', 'libm.so', 'libdl.so') for name in needed):
-                raise ValueError('Bun gained non-system library dependencies; review relocation before shipping')
+            # Bun 1.4.5 needs the locked Termux ICU libraries. Keep the reviewed
+            # SONAMEs explicit so a new ABI cannot slip into an APK unnoticed.
+            bundled = set()
+            if relative == 'bin/bun':
+                system = {'libc.so', 'libm.so', 'libdl.so'}
+                bundled = set(needed) - system
+                if bundled - {'libicui18n.so.79', 'libicuuc.so.79'}:
+                    raise ValueError(f'Unsupported Bun ELF dependencies: {sorted(bundled)}')
+                for name in bundled | ({'libicudata.so.79', 'libc++_shared.so'} if bundled else set()):
+                    if not (runtime / 'lib' / name).is_file():
+                        raise ValueError(f'Missing Bun runtime library: {name}')
+            if relative != 'bin/bun' or bundled:
+                subprocess.run(['patchelf', '--page-size', '16384', '--set-rpath', RUNPATH, str(path)], check=True)
+                elf_files.append(relative)
             for name in needed:
                 if name.startswith(OLD_PREFIX + '/'):
                     subprocess.run(['patchelf', '--replace-needed', name, Path(name).name, str(path)], check=True)
-            if relative != 'bin/bun': elf_files.append(relative)
             if OLD_PREFIX.encode() in path.read_bytes():
                 residual.append(relative)
         elif b'\0' not in data and OLD_DATA.encode() in data:
@@ -135,7 +160,7 @@ def relocate_tree(runtime):
 def pack(runtime, target):
     links = []
     temporary = target.with_suffix('.zip.tmp')
-    with zipfile.ZipFile(temporary, 'w', zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
+    with zipfile.ZipFile(temporary, 'w', zipfile.ZIP_DEFLATED) as archive:
         for path in sorted(runtime.rglob('*')):
             relative = path.relative_to(runtime).as_posix()
             if path.is_symlink():
@@ -148,8 +173,12 @@ def pack(runtime, target):
             elif path.is_file():
                 info = zipfile.ZipInfo(relative, (1980, 1, 1, 0, 0, 0))
                 info.create_system = 3
-                info.external_attr = (0o100000 | (path.stat().st_mode & 0o777)) << 16
-                archive.writestr(info, path.read_bytes(), compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
+                stat = path.stat()
+                info.external_attr = (0o100000 | (stat.st_mode & 0o777)) << 16
+                info.file_size = stat.st_size
+                info.compress_type = zipfile.ZIP_DEFLATED
+                with path.open('rb') as source, archive.open(info, 'w') as destination:
+                    shutil.copyfileobj(source, destination, length=256 * 1024)
         info = zipfile.ZipInfo('SYMLINKS.txt', (1980, 1, 1, 0, 0, 0))
         info.create_system = 3
         info.external_attr = 0o100600 << 16
@@ -160,6 +189,7 @@ def pack(runtime, target):
 def assemble(arch, ndk, output, fetch=True):
     lock_file = ROOT / f'native/prebuilt-lock.{arch}.json'
     lock = json.loads(lock_file.read_text())
+    build_digest = build_input_digest(arch, ndk)
     if lock.get('runtimeExecutable') != 'bun' or any(p['runtime'] and p['name'].startswith('nodejs') for p in lock['packages']):
         raise ValueError('Mushi requires a Bun-only runtime lock; refresh and review the package lock')
     cache = ROOT / f'build/prebuilt/{arch}/debs'
@@ -172,7 +202,7 @@ def assemble(arch, ndk, output, fetch=True):
     base.mkdir(parents=True)
     for record in records:
         archive = cache / Path(record['filename']).name
-        if hashlib.sha256(archive.read_bytes()).hexdigest() != record['sha256']:
+        if not fetcher.verified_package(archive, record):
             raise ValueError('Unverified package archive: ' + str(archive))
         subprocess.run(['dpkg-deb', '-x', str(archive), str(base)], check=True)
     runtime = base / OLD_PREFIX.lstrip('/')
@@ -193,7 +223,7 @@ def assemble(arch, ndk, output, fetch=True):
     metadata = {'applicationId': 'io.carmo.mushi', 'prefix': PREFIX, 'originalPrefix': OLD_PREFIX,
                 'architecture': arch, 'runtimeKind': 'termux-prebuilt-relocated',
                 'runtimePackages': ['bun', 'git', 'ca-certificates'], 'runtimeExecutable': 'bun', 'minimumAndroidApi': 28,
-                'lockSha256': hashlib.sha256(lock_file.read_bytes()).hexdigest(),
+                'lockSha256': hashlib.sha256(lock_file.read_bytes()).hexdigest(), 'buildInputSha256': build_digest,
                 'repositorySignatures': lock['signatures'], 'androidDeviceVerified': False}
     replace_file(runtime / 'etc/mushi/native.json', json.dumps(metadata, indent=2) + '\n')
     replace_file(runtime / 'etc/mushi/relocation.json', json.dumps(report, indent=2) + '\n')
@@ -202,13 +232,18 @@ def assemble(arch, ndk, output, fetch=True):
     target = output / f'bootstrap-{arch}.zip'
     pack(runtime, target)
     manifest_file = output / 'manifest.json'
-    manifest = {'applicationId': metadata['applicationId'], 'prefix': PREFIX,
-                'runtimeKind': metadata['runtimeKind'], 'sha256': {arch: hashlib.sha256(target.read_bytes()).hexdigest()}}
+    with target.open('rb') as archive:
+        checksum = hashlib.file_digest(archive, 'sha256').hexdigest()
+    manifest = {'applicationId': metadata['applicationId'], 'prefix': PREFIX, 'runtimeKind': metadata['runtimeKind'],
+                'sha256': {arch: checksum}, 'lockSha256': {arch: metadata['lockSha256']},
+                'buildInputSha256': {arch: build_digest}}
     if manifest_file.exists():
         previous = json.loads(manifest_file.read_text())
         if previous.get('runtimeKind') != manifest['runtimeKind']:
             raise ValueError('Do not mix source-built and prebuilt archives in one output directory')
         manifest['sha256'] = previous['sha256'] | manifest['sha256']
+        manifest['lockSha256'] = previous.get('lockSha256', {}) | manifest['lockSha256']
+        manifest['buildInputSha256'] = previous.get('buildInputSha256', {}) | manifest['buildInputSha256']
     manifest_file.write_text(json.dumps(manifest, indent=2) + '\n')
     (output / f'packages-{arch}.json').write_text(json.dumps(records, indent=2) + '\n')
     print(f'Prebuilt runtime: {runtime}\nBootstrap: {target}')
@@ -221,7 +256,11 @@ if __name__ == '__main__':
     parser.add_argument('--ndk', type=Path, default=os.environ.get('NDK'))
     parser.add_argument('--output', type=Path, default=ROOT / 'build/prebuilt/bootstraps')
     parser.add_argument('--offline', action='store_true')
+    parser.add_argument('--print-build-input-digest', action='store_true')
     args = parser.parse_args()
     if args.ndk is None:
         parser.error('--ndk or NDK is required only for the tiny exec compatibility bridge')
-    assemble(args.arch, args.ndk.resolve(), args.output.resolve(), not args.offline)
+    if args.print_build_input_digest:
+        print(build_input_digest(args.arch, args.ndk.resolve()))
+    else:
+        assemble(args.arch, args.ndk.resolve(), args.output.resolve(), not args.offline)

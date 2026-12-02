@@ -4,14 +4,19 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 import gzip
 import hashlib
+from http.client import HTTPException
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
+import tempfile
+from urllib.parse import quote, urlsplit
 import urllib.request
 
 ROOT = Path(__file__).resolve().parent.parent
 REPOSITORY = 'https://packages.termux.dev/apt/termux-main/'
+MIRROR = 'https://packages-cf.termux.dev/apt/termux-main/'
 ROOTS = ['bun', 'bash', 'git', 'ca-certificates', 'coreutils', 'findutils', 'grep', 'sed', 'diffutils', 'util-linux', 'termux-licenses']
 
 
@@ -74,6 +79,20 @@ def closure(packages, roots):
     return selected
 
 
+def authenticated_release(release_file):
+    keys = ROOT / 'vendor/termux-packages/packages/termux-keyring'
+    command = ['gpgv', '--status-fd', '2', '--output', '-']
+    for name in ['grimler.gpg', 'termux-autobuilds.gpg']:
+        command += ['--keyring', str(keys / name)]
+    verified = subprocess.run(command + [str(release_file)], capture_output=True)
+    if verified.returncode:
+        raise ValueError(f'Could not verify signed Termux metadata: {verified.stderr.decode(errors="replace").strip()}')
+    signatures = re.findall(rb'^\[GNUPG:\] VALIDSIG ([A-F0-9]+)\b', verified.stderr, re.M)
+    if not signatures:
+        raise ValueError('Repository metadata has no valid pinned-key signature')
+    return verified.stdout.decode(), [fingerprint.decode() for fingerprint in signatures]
+
+
 def make_lock(architecture, destination):
     if architecture not in ('aarch64', 'arm', 'i686', 'x86_64'):
         raise ValueError('Unsupported architecture')
@@ -82,16 +101,9 @@ def make_lock(architecture, destination):
     evidence.mkdir(parents=True, exist_ok=True)
     release_file = evidence / 'InRelease'
     release_file.write_bytes(release)
-    keys = ROOT / 'vendor/termux-packages/packages/termux-keyring'
-    command = ['gpg', '--batch', '--no-default-keyring', '--status-fd', '1']
-    for name in ['grimler.gpg', 'termux-autobuilds.gpg']:
-        command += ['--keyring', str(keys / name)]
-    verified = subprocess.run(command + ['--verify', str(release_file)], text=True, capture_output=True, check=True)
-    signatures = re.findall(r'\[GNUPG:\] VALIDSIG ([A-F0-9]+)', verified.stdout)
-    if not signatures:
-        raise ValueError('Repository metadata has no valid pinned-key signature')
-    # Only the SHA256 section of the authenticated Release is authoritative.
-    text = release.decode().split('SHA256:\n', 1)[1].split('\nSHA512:', 1)[0]
+    cleartext, signatures = authenticated_release(release_file)
+    # Parse GPG's verified cleartext, not the OpenPGP transport envelope.
+    text = cleartext.split('SHA256:\n', 1)[1].split('\nSHA512:', 1)[0]
     relative = f'main/binary-{architecture}/Packages.gz'
     match = re.search(r'^ ([a-f0-9]{64})\s+(\d+)\s+' + re.escape(relative) + r'$', text, re.M)
     if not match:
@@ -120,24 +132,85 @@ def make_lock(architecture, destination):
     return lock
 
 
-def fetch_locked(lock, cache, testing=False):
+def verified_package(path, package):
+    if not path.is_file() or path.stat().st_size != package['size']:
+        return False
+    with path.open('rb') as source:
+        return hashlib.file_digest(source, 'sha256').hexdigest() == package['sha256']
+
+
+def store_package(source, target, package):
+    size = 0
+    checksum = hashlib.sha256()
+    with tempfile.NamedTemporaryFile(dir=target.parent, prefix=f'{target.name}.', suffix='.partial', delete=False) as out:
+        temporary = Path(out.name)
+        try:
+            while chunk := source.read(256 * 1024):
+                size += len(chunk)
+                if size > package['size']:
+                    raise ValueError('package exceeds locked size')
+                checksum.update(chunk)
+                out.write(chunk)
+            if size != package['size'] or checksum.hexdigest() != package['sha256']:
+                raise ValueError('package does not match locked size and SHA-256')
+            out.close()
+            temporary.replace(target)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+
+def fetch_locked(lock, cache, testing=False, snapshot=None):
     if lock['repository'] != REPOSITORY or lock['schema'] != 1:
         raise ValueError('Unsupported lockfile')
+    selected = [p for p in lock['packages'] if p['runtime'] or testing]
+    names = set()
+    for package in selected:
+        relative = package['filename']
+        path = Path(relative)
+        if not relative.startswith('pool/') or '..' in path.parts or path.suffix != '.deb' or path.name in names:
+            raise ValueError(f'Unsafe or duplicate locked package filename: {relative}')
+        names.add(path.name)
+    if snapshot is None and (directory := os.environ.get('MUSHI_TERMUX_SNAPSHOT_DIR')):
+        snapshot = Path(directory).resolve()
+    if snapshot is not None and not snapshot.is_dir():
+        raise ValueError(f'Package snapshot is not a directory: {snapshot}')
+    snapshot_url = None if snapshot is not None else os.environ.get('MUSHI_TERMUX_SNAPSHOT_BASE_URL')
+    if snapshot_url:
+        parsed = urlsplit(snapshot_url)
+        if parsed.scheme != 'https' or not parsed.hostname or parsed.username is not None or parsed.query or parsed.fragment:
+            raise ValueError('MUSHI_TERMUX_SNAPSHOT_BASE_URL must be an HTTPS directory URL without credentials, query, or fragment')
     cache.mkdir(parents=True, exist_ok=True)
+
     def download(package):
         filename = Path(package['filename']).name
         target = cache / filename
-        data = target.read_bytes() if target.exists() else None
-        if data is None or digest(data) != package['sha256']:
-            data = fetch(REPOSITORY + package['filename'])
-            if digest(data) != package['sha256'] or len(data) != package['size']:
-                raise ValueError(f'Package integrity failure: {filename}')
-            temporary = target.with_suffix('.partial')
-            temporary.write_bytes(data)
-            temporary.replace(target)
+        if not verified_package(target, package):
+            if snapshot is not None:
+                try:
+                    with (snapshot / filename).open('rb') as source:
+                        store_package(source, target, package)
+                except (OSError, ValueError) as error:
+                    raise ValueError(f'Snapshot cannot supply {filename}: {error}') from error
+            else:
+                errors = []
+                pool_path = quote(package['filename'], safe='/:+')
+                upstreams = [REPOSITORY + pool_path, MIRROR + pool_path]
+                if snapshot_url:
+                    upstreams.insert(0, snapshot_url.rstrip('/') + '/' + quote(filename, safe=''))
+                for url in upstreams:
+                    try:
+                        with urllib.request.urlopen(url, timeout=90) as source:
+                            if urlsplit(source.geturl()).scheme != 'https':
+                                raise ValueError('package download redirected away from HTTPS')
+                            store_package(source, target, package)
+                        break
+                    except (OSError, HTTPException, ValueError) as error:
+                        errors.append(f'{url}: {error}')
+                else:
+                    raise ValueError(f'Cannot fetch locked package {filename}: ' + '; '.join(errors))
         print(f'{package["name"]} {package["version"]}: verified', flush=True)
-    selected = [p for p in lock['packages'] if p['runtime'] or testing]
-    with ThreadPoolExecutor(max_workers=6) as executor:
+
+    with ThreadPoolExecutor(max_workers=3) as executor:
         list(executor.map(download, selected))
     return selected
 

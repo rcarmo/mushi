@@ -4,7 +4,7 @@
 
 ## Fresh-machine quick start
 
-1. Use a Linux machine with Bun, Git, Python 3, `dpkg-deb`, GnuPG, `patchelf`, archive utilities, make and JDK 21.
+1. Use a Linux machine with Bun, Git, Python 3.11+, `dpkg-deb`, `gpgv`, `patchelf`, archive utilities, make and JDK 21.
 2. Install Android SDK platform 36, build-tools 36.0.0 and NDK 29.0.14206865, then set `JAVA_HOME` and `ANDROID_HOME`.
 3. Clone with `git clone --recurse-submodules https://github.com/rcarmo/mushi.git`, then `cd mushi`. For an existing checkout, run `git submodule update --init --recursive`.
 4. Install JavaScript dependencies with `bun install --frozen-lockfile --ignore-scripts`; host Node/npm are unnecessary.
@@ -32,9 +32,9 @@ execution compatibility. This is not a Play Store-ready target.
 
 Use a Linux build host with:
 
-- Bun (CI currently pins host Bun 1.4.2; the bundled Android runtime is Bun 1.4.3).
+- Bun (CI pins host Bun 1.4.5; the current Android lock selects Bun 1.4.5).
 - Git and initialized submodules.
-- Python 3, `dpkg-deb` / `dpkg`, GnuPG, `patchelf`, archive utilities and make.
+- Python 3.11+, `dpkg-deb` / `dpkg`, `gpgv`, `patchelf`, archive utilities and make.
 - JDK 21.
 - Android SDK platform 36, build-tools 36.0.0 and an NDK. The ordinary default is
   NDK 29.0.14206865; select another reviewed compatible revision explicitly with
@@ -94,18 +94,20 @@ export ANDROID_HOME=/path/to/android-sdk
 sdkmanager 'platforms;android-36' 'build-tools;36.0.0' 'ndk;29.0.14206865'
 export MUSHI_ARCHITECTURES=aarch64
 export TERMUX_SPLIT_APKS_FOR_DEBUG_BUILDS=0
+# Optional for a low-memory host: export MUSHI_GRADLE_WORKERS=1
 bun run android:build
 ```
 
 The entrypoint [`scripts/build-apk.ts`](../scripts/build-apk.ts):
 
 1. Validates JDK/SDK/NDK paths and selected architectures.
-2. Builds a missing prebuilt bootstrap, or uses the explicitly supplied one.
-3. Stages bootstrap inputs and bundles the agent/UI, worker and WASM.
-4. Generates `build/android/termux-app/` from the pinned pristine upstream export
-   and root Android overlays, without resetting the vendor working tree.
-5. Runs Gradle `assembleDebug` with bounded worker count.
-6. Verifies the actual bootstrap embedded in each APK against the manifest.
+2. Rebuilds the default bootstrap when the lock, bridge, assembler or toolchain stamp changes. It can also use an explicitly supplied bootstrap.
+3. Bundles the agent/UI, worker and WASM, then generates `build/android/termux-app/` from the pinned upstream and Mushi overlays.
+4. Runs Gradle `assembleDebug`. The native task validates and stages bootstrap
+   archives, then writes a hash stamp so the assembler recompiles when the
+   staged content changes. A changed bootstrap also starts with a fresh APK
+   container; the build retains Java and native compile caches.
+5. Verifies the bootstrap in each Gradle-reported APK and checks that the outputs cover exactly the requested architectures. The default bootstrap must match the checkout's lock.
 
 Default output directory:
 
@@ -131,12 +133,27 @@ NDK=/path/to/ndk bun run runtime:build
 bun run runtime:fetch -- --refresh-lock
 ```
 
-Normal fetch verifies archives against locked size and SHA-256. An intentional
-lock refresh verifies Termux's `InRelease` with pinned signing keys, checks the
-package index against the signed checksum and resolves a minimal dependency
-closure. `Depends` and `Pre-Depends` are included; recommendations are not a reason
-to add packages. If an old locked archive disappears upstream, the build fails
-rather than silently moving to a different version.
+Normal fetch verifies archive sizes and SHA-256, including for cache hits and the official Termux fallback mirror. An intentional lock refresh uses `gpgv` with the pinned keyrings, reads the authenticated `InRelease` text and checks the package index against its signed checksum. The lock includes `Depends` and `Pre-Depends`; it excludes recommendations.
+
+Termux's live repository can drop older archives. When refreshing the lock,
+retain the exact `.deb` files in immutable storage keyed by the SHA-256 of
+`native/prebuilt-lock.aarch64.json`. Use `bun run runtime:fetch -- --refresh-lock
+--testing-libs` to collect the test-only packages too. Archive the `.deb` files
+from `build/prebuilt/aarch64/debs/` alongside the lock and the `InRelease` and
+`Packages.gz` evidence from `build/prebuilt/aarch64/metadata/`. Keep the `.deb`
+files at the snapshot directory's top level.
+
+```sh
+export MUSHI_TERMUX_SNAPSHOT_DIR=/path/to/unpacked/locked-snapshot
+bun run runtime:fetch              # verifies and seeds a cold cache offline
+NDK=/path/to/ndk bun run runtime:build
+```
+
+With `MUSHI_TERMUX_SNAPSHOT_DIR` set, normal package fetches do not use the
+network. A missing or invalid package fails the build if it is not already in
+the verified cache. Lock refresh, Gradle and the SDK may still need their own
+network access. CI caches `.deb` files by lock digest; the cache can expire, so
+retain the immutable snapshot separately.
 
 [`native/assemble-prebuilt.py`](../native/assemble-prebuilt.py) extracts packages
 without running target maintainer scripts, relocates text paths and symlinks,
@@ -167,7 +184,10 @@ identity. Runtime metadata and installed paths must name `io.carmo.mushi`.
 | `JITPACK_NDK_VERSION` | NDK directory revision used by the Android build |
 | `NDK` / `MUSHI_RUNTIME_NDK` | Explicit NDK for runtime bridge assembly |
 | `MUSHI_ARCHITECTURES` | Comma-separated APK architectures; reviewed value is `aarch64` |
-| `MUSHI_BOOTSTRAP_DIR` | Use a supplied bootstrap directory rather than fetching a missing default |
+| `MUSHI_BOOTSTRAP_DIR` | Use an explicitly supplied bootstrap directory with its own manifest |
+| `MUSHI_TERMUX_SNAPSHOT_DIR` | Offline directory of exact hash-locked `.deb` archives |
+| `MUSHI_TERMUX_SNAPSHOT_BASE_URL` | HTTPS directory that serves the same `.deb` filenames; tried before the live Termux repository on cache misses |
+| `MUSHI_GRADLE_WORKERS` | Positive worker limit, default `2`; use `1` under tight RAM limits |
 | `MUSHI_AAPT2` | Override AAPT2 executable for the APK host |
 | `MUSHI_RUNTIME_CC`, `MUSHI_RUNTIME_LD` | Native compiler/linker overrides for the small bridge |
 | `GRADLE_USER_HOME` | Optional Gradle cache directory |
@@ -221,10 +241,29 @@ artifact verification and compliance review. Never commit signing keys.
 
 ## CI
 
-[Android CI](../.github/workflows/android.yml) installs dependencies with Bun,
-bundles, type-checks, tests and checks overlay idempotency. Non-pull-request builds
-then package and upload the ARM64 debug APK and bootstrap artifacts using the
-prebuilt path. CI does not run the privileged ARM64/Bionic smoke environment or
-automatically approve live model accounts.
+[Android CI](../.github/workflows/android.yml) runs on pushes, pull requests and
+manual dispatches. It runs `make -j1 check` and checks overlay idempotency, then
+uses JDK 21 and the hosted runner's SDK manager to install the required SDK and
+NDK versions. It does not install the retired Android `tools` package.
 
-See [Testing](testing.md) for the separate Android runtime verification path.
+The `mushi-apk-arm64` artifact contains `mushi-arm64-debug.apk` and `SHA256SUMS`.
+Download it from the workflow run's **Artifacts** section. Before upload,
+[`scripts/ci-apk.sh`](../scripts/ci-apk.sh) checks the embedded runtime hash, the
+debug signature, the application ID and the exact ARM64 ABI. With the build
+prerequisites installed, run the same entrypoint locally:
+
+```sh
+bun install --frozen-lockfile --ignore-scripts
+bash scripts/ci-apk.sh
+(cd build/ci-apk && sha256sum -c SHA256SUMS)
+```
+
+To keep cold CI builds working after a Termux mirror drops old packages, host
+the exact snapshot files at an immutable HTTPS directory (for example one named
+by the lock digest) and set the repository Actions variable
+`MUSHI_TERMUX_SNAPSHOT_BASE_URL` to that directory. The fetcher checks the size
+and SHA-256 of every archive, regardless of source. Without a configured mirror,
+a cache miss uses the live Termux repositories.
+
+CI does not run Android device or live-provider tests. See [Testing](testing.md)
+for Android runtime verification.

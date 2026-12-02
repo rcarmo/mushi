@@ -4,6 +4,7 @@ The upstream submodule and installed app data are never reset or edited.
 """
 from pathlib import Path
 import io
+import json
 import shutil
 import subprocess
 import tarfile
@@ -31,9 +32,18 @@ def patch(path, old, new):
         raise SystemExit(f'Overlay mismatch: {path}: {old[:100]!r}')
     files[path] = text.replace(old, new, 1).encode()
 
+for module in ('app', 'termux-shared', 'terminal-emulator', 'terminal-view'):
+    patch(f'{module}/build.gradle', '\n    compileSdkVersion project.properties.compileSdkVersion.toInteger()\n',
+          '\n    compileSdkVersion project.properties.compileSdkVersion.toInteger()\n    buildToolsVersion "36.0.0"\n')
+
 patch('app/build.gradle', '    defaultConfig {', '''    defaultConfig {
         applicationId "io.carmo.mushi"
         ndk { abiFilters(*mushiArchitectures.collect { mushiAbiMap[it] }) }''')
+version = json.loads((root / 'package.json').read_text())['version']
+patch('app/build.gradle', '        versionName "0.118.0"', f'        versionName {json.dumps(version)}')
+patch('app/build.gradle', '        versionCode 118', '        versionCode 119')
+patch('app/build.gradle', '    def appVersionName = System.getenv("TERMUX_APP_VERSION_NAME") ?: ""\n', '')
+patch('app/build.gradle', '        if (appVersionName) versionName = appVersionName\n', '')
 patch('app/build.gradle', 'android {\n    namespace "com.termux"', '''def mushiAbiMap = [aarch64: 'arm64-v8a', arm: 'armeabi-v7a', i686: 'x86', x86_64: 'x86_64']
 def mushiArchitectures = (System.getenv("MUSHI_ARCHITECTURES") ?: "aarch64").split(",").toList()
 if (!mushiArchitectures || mushiArchitectures.any { !mushiAbiMap.containsKey(it) }) {
@@ -62,10 +72,15 @@ gradle = files['app/build.gradle'].decode()
 old_bootstraps = gradle.split('task downloadBootstraps() {', 1)[1].split('\nafterEvaluate {', 1)[0]
 patch('app/build.gradle', 'task downloadBootstraps() {' + old_bootstraps, '''task downloadBootstraps(type: Exec) {
     workingDir rootProject.projectDir
-    commandLine "python3", "mushi/prepare-bootstraps.py", "--destination", "app/src/main/cpp"
+    commandLine "python3", "mushi/prepare-bootstraps.py", "--destination", "app/src/main/cpp", "--ndk-stamp"
 }
 ''')
-patch('app/build.gradle', 'afterEvaluate {\n    android.applicationVariants.all { variant ->', 'afterEvaluate {\n    tasks.named("preBuild").configure { dependsOn(downloadBootstraps) }\n    android.applicationVariants.all { variant ->')
+patch('app/build.gradle', 'afterEvaluate {\n    android.applicationVariants.all { variant ->', '''afterEvaluate {
+    tasks.named("preBuild").configure { dependsOn(downloadBootstraps) }
+    tasks.matching { it.name.startsWith("configureNdkBuild") || it.name.startsWith("buildNdkBuild") }.configureEach {
+        dependsOn(downloadBootstraps)
+    }
+    android.applicationVariants.all { variant ->''')
 env = 'termux-shared/src/main/java/com/termux/shared/termux/shell/command/environment/TermuxShellEnvironment.java'
 patch(env, '                // Termux binaries on Android 7+ rely on DT_RUNPATH, so LD_LIBRARY_PATH should be unset by default', '                // Mushi relocated prebuilts need the app-private library path.')
 patch(env, '                environment.remove(ENV_LD_LIBRARY_PATH);', '                environment.put(ENV_LD_LIBRARY_PATH, TermuxConstants.TERMUX_LIB_PREFIX_DIR_PATH);')
@@ -75,7 +90,8 @@ patch(env, '        return environment;\n    }', '''        if (!isFailSafe && n
         }
         return environment;
     }''')
-patch('app/src/main/cpp/Android.mk', 'LOCAL_SRC_FILES := termux-bootstrap-zip.S termux-bootstrap.c', 'LOCAL_SRC_FILES := termux-bootstrap-zip.S termux-bootstrap.c\nLOCAL_ADDITIONAL_DEPENDENCIES := $(wildcard $(LOCAL_PATH)/bootstrap-*.zip)')
+patch('app/src/main/cpp/termux-bootstrap-zip.S', '     .global blob\n',
+      '#include "mushi-bootstrap-stamp.h"\n     .global blob\n')
 # Termux's Bun prebuilt is Android API 28+, regardless of the Java UI's minimum.
 patch('gradle.properties', 'minSdkVersion=21', 'minSdkVersion=28')
 service = 'app/src/main/java/com/termux/app/TermuxService.java'

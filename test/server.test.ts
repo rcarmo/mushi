@@ -35,7 +35,16 @@ test('bundled daemon serves only the private socket and validates requests', asy
     expect((await stat(socket)).mode & 0o777).toBe(0o600);
     const state = await call(socket, '/api/state');
     expect(state.status).toBe(200); expect(state.value.configured).toBe(false);
+    expect(state.value.view.entries).toBeUndefined();
+    expect(state.value.transcript.total).toBeGreaterThanOrEqual(0);
+    expect(typeof state.value.transcript.boundary).toBe('string');
     expect(JSON.stringify(state.value)).not.toContain('apiKey');
+    const unchanged = await call(socket, `/api/state?epoch=${state.value.epoch}&revision=${state.value.revision}`);
+    expect(unchanged.value.unchanged).toBe(true); expect(unchanged.value.view).toBeUndefined();
+    const page = await call(socket, `/api/transcript?epoch=${state.value.epoch}&revision=${state.value.transcriptRevision}&limit=4`);
+    expect(page.status).toBe(200); expect(page.value.entries.length).toBeLessThanOrEqual(4);
+    const stale = await call(socket, '/api/transcript?epoch=stale&revision=0');
+    expect(stale.status).toBe(409);
     const models = await call(socket, '/api/models');
     expect(models.value.some((m: any) => m.provider === 'anthropic')).toBe(true);
     expect(models.value.some((m: any) => m.provider === 'openai-codex')).toBe(true);

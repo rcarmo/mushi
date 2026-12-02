@@ -5,6 +5,7 @@ import { BACKGROUND_CONTEXT as ctx } from '@earendil-works/chord/context';
 import { createAuthModels, DeviceLoginManager, isDeviceProvider, isProvider, type ProviderId } from './auth.ts';
 import { FileCredentialStore } from './credentials.ts';
 import { openAgent } from './harness.ts';
+import { boundedView, transcriptBoundary, transcriptPage, TRANSCRIPT_PAGE_LIMIT } from './transcript-page.ts';
 
 type Config = { provider: ProviderId; modelId: string };
 if (!process.versions.bun) throw new Error('Mushi requires Bun; Node is not a runtime fallback');
@@ -39,6 +40,7 @@ try {
   if (Object.hasOwn(value, 'apiKey')) await saveConfig(config);
 } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
 const agent = await openAgent(directory, models, config);
+const epoch = crypto.randomUUID();
 void agent.harness.closed.then(end => { if (end.reason === 'failed') process.exit(1); });
 if (config) {
   await agent.conversation.configure({ model: { provider: config.provider, modelId: config.modelId } }, ctx);
@@ -58,9 +60,18 @@ async function body(req: IncomingMessage): Promise<Record<string, unknown>> {
   return value;
 }
 function reply(res: ServerResponse, status: number, value: unknown) {
-  const data = Buffer.from(JSON.stringify(value));
+  let data = Buffer.from(JSON.stringify(value));
+  if (data.length > 4 * 1024 * 1024) {
+    status = 500;
+    data = Buffer.from(JSON.stringify({ error: 'Response exceeds the 4 MiB protocol limit' }));
+  }
   res.writeHead(status, { 'Content-Type': 'application/json', 'Content-Length': data.length, 'Cache-Control': 'no-store', Connection: 'close' });
   res.end(data);
+}
+function nonNegativeInteger(value: string | null) {
+  if (value === null || !/^\d{1,12}$/.test(value)) return undefined;
+  const parsed = Number(value);
+  return Number.isSafeInteger(parsed) ? parsed : undefined;
 }
 async function requireIdle() {
   if ((await agent.harness.inspect(ctx)).tasks.length) throw new Error('Abort the active run before changing authentication/settings');
@@ -79,11 +90,26 @@ async function catalog() {
 let shuttingDown = false;
 async function route(req: IncomingMessage, res: ServerResponse) {
   if (shuttingDown) return reply(res, 503, { error: 'Agent is closing' });
-  switch (`${req.method} ${req.url}`) {
+  const url = new URL(req.url ?? '/', 'http://localhost');
+  switch (`${req.method} ${url.pathname}`) {
     case 'GET /api/state': {
       const selected = config;
-      return reply(res, 200, { view: agent.state, configured: await isConfigured(selected), authBusy: auth.busy, runtime: { engine: 'bun', version: process.versions.bun },
-        model: selected ? { provider: selected.provider, modelId: selected.modelId } : null });
+      const unchanged = url.searchParams.get('epoch') === epoch && nonNegativeInteger(url.searchParams.get('revision')) === agent.revision;
+      return reply(res, 200, {
+        epoch, revision: agent.revision, transcriptRevision: agent.transcriptRevision,
+        transcript: { total: agent.state.entries.length, pageLimit: TRANSCRIPT_PAGE_LIMIT, boundary: transcriptBoundary(agent.state) },
+        ...(unchanged ? { unchanged: true } : { view: boundedView(agent.state) }),
+        configured: await isConfigured(selected), authBusy: auth.busy, runtime: { engine: 'bun', version: process.versions.bun },
+        model: selected ? { provider: selected.provider, modelId: selected.modelId } : null,
+      });
+    }
+    case 'GET /api/transcript': {
+      if (url.searchParams.get('epoch') !== epoch || nonNegativeInteger(url.searchParams.get('revision')) !== agent.transcriptRevision)
+        return reply(res, 409, { error: 'Transcript revision changed; refresh state', epoch, revision: agent.transcriptRevision });
+      const before = url.searchParams.get('before') === null ? undefined : nonNegativeInteger(url.searchParams.get('before'));
+      const limit = nonNegativeInteger(url.searchParams.get('limit')) ?? TRANSCRIPT_PAGE_LIMIT;
+      if (url.searchParams.has('before') && before === undefined) return reply(res, 400, { error: 'Invalid transcript cursor' });
+      return reply(res, 200, { epoch, revision: agent.transcriptRevision, ...transcriptPage(agent.state, before, limit) });
     }
     case 'GET /api/models': return reply(res, 200, await catalog());
     case 'GET /api/auth': return reply(res, 200, await auth.status());
