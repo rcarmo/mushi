@@ -11,7 +11,9 @@ WebView UI and a pinned Termux ARM64 **Bun** runtime built from signed package m
 - Markdown, code highlighting, tool cards and Japanese ruby/furigana rendering.
 - Foreground service and app-private Unix socket; no public agent TCP listener.
 
-![Mushi running a codemode web search, with Japanese ruby annotations and romaji output](docs/screenshot.webp)
+![Mushi in light and dark mode, with Settings in the header and Abort next to Send during a run](docs/screenshot.webp)
+
+*Screens shown with sample conversation data from the local preview.*
 
 ## Build and develop
 
