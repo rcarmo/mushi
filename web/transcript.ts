@@ -38,8 +38,12 @@ class MessageRow {
     this.element = document.createElement(item.kind === 'thinking' ? 'details' : 'section');
     this.element.className = item.kind === 'thinking' ? 'reasoning' : `message ${item.role}`;
     this.header.className = 'role';
-    if (item.kind === 'thinking') { const summary = document.createElement('summary'); summary.textContent = item.label ?? 'Reasoning'; this.element.append(summary); }
-    else { this.header.textContent = item.role === 'user' ? 'You' : 'Mushi'; this.element.append(this.header); }
+    if (item.kind === 'thinking') {
+      const summary = document.createElement('summary'), text = document.createElement('span');
+      text.textContent = item.label ?? 'Reasoning';
+      summary.append(chevronSvg(), text);
+      this.element.append(summary);
+    } else { this.header.textContent = item.role === 'user' ? 'You' : 'Mushi'; this.element.append(this.header); }
     this.markdown = new MarkdownView(actions); this.error.className = 'message-error'; this.error.setAttribute('role', 'status');
     this.element.append(this.markdown.element, this.error);
   }
@@ -55,9 +59,18 @@ class MessageRow {
   }
 }
 
+function chevronSvg() {
+  const ns = 'http://www.w3.org/2000/svg', svg = document.createElementNS(ns, 'svg'), path = document.createElementNS(ns, 'path');
+  svg.setAttribute('viewBox', '0 0 16 16'); svg.setAttribute('aria-hidden', 'true'); svg.setAttribute('class', 'tool-chevron');
+  path.setAttribute('d', 'M6 3.75L10.25 8 6 12.25'); path.setAttribute('fill', 'none'); path.setAttribute('stroke', 'currentColor');
+  path.setAttribute('stroke-width', '1.6'); path.setAttribute('stroke-linecap', 'round'); path.setAttribute('stroke-linejoin', 'round');
+  svg.append(path); return svg;
+}
+
 class ToolRow {
   readonly element = document.createElement('details');
   private summary = document.createElement('summary');
+  private chevron = chevronSvg();
   private dot = document.createElement('span');
   private name = document.createElement('span');
   private target = document.createElement('span');
@@ -75,7 +88,7 @@ class ToolRow {
   constructor(item: ToolItem, private actions: RenderActions) {
     this.item = item; this.element.className = 'tool-card';
     this.dot.className = 'tool-status'; this.name.className = 'tool-name'; this.target.className = 'tool-target'; this.meta.className = 'tool-meta';
-    this.summary.append(this.dot, this.name, this.target, this.meta);
+    this.summary.append(this.chevron, this.dot, this.name, this.target, this.meta);
     this.body.className = 'tool-body'; this.regions.className = 'tool-regions'; this.notes.className = 'tool-notes'; this.children.className = 'nested-tools';
     this.body.append(this.regions, this.notes, this.children); this.element.append(this.summary, this.body);
     this.summary.addEventListener('click', () => { this.touched = true; });

@@ -39,7 +39,14 @@ export function markdownNodes(source: string, actions: RenderActions) {
         if (host instanceof HTMLElement && host.tagName === 'LI' && !host.childNodes.length && task) {
           const checked = task[1]!.toLowerCase() === 'x', box = document.createElement('span');
           host.classList.add('task-item'); box.className = checked ? 'task-box checked' : 'task-box';
-          box.setAttribute('role', 'img'); box.setAttribute('aria-label', checked ? 'Completed' : 'Not completed'); box.textContent = checked ? '✓' : '';
+          box.setAttribute('role', 'img'); box.setAttribute('aria-label', checked ? 'Completed' : 'Not completed');
+          if (checked) {
+            const ns = 'http://www.w3.org/2000/svg', svg = document.createElementNS(ns, 'svg'), path = document.createElementNS(ns, 'path');
+            svg.setAttribute('viewBox', '0 0 12 12'); svg.setAttribute('aria-hidden', 'true');
+            path.setAttribute('d', 'M2.2 6.3L4.9 9 9.8 3.2'); path.setAttribute('fill', 'none'); path.setAttribute('stroke', 'currentColor');
+            path.setAttribute('stroke-width', '1.7'); path.setAttribute('stroke-linecap', 'round'); path.setAttribute('stroke-linejoin', 'round');
+            svg.append(path); box.append(svg);
+          }
           host.append(box, document.createTextNode(text.slice(task[0].length)));
         } else host.append(document.createTextNode(text));
         continue;

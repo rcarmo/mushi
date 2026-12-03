@@ -25,8 +25,15 @@ test('Mushi identity/icon overlay is idempotent in its own generated workspace',
   expect(constants).toContain('String TERMUX_ACTIVITY_NAME = "com.termux.app.TermuxActivity";');
   const manifest = await readFile(`${workspace}/app/src/main/AndroidManifest.xml`, 'utf8');
   expect(manifest).not.toContain('android:sharedUserId');
-  expect(manifest).toContain('.app.MushiActivity');
+  expect(manifest).toMatch(/<activity android:name="\.app\.MushiActivity"[^>]*android:configChanges="uiMode"/);
   expect(manifest).toContain('android:label="Mushi"');
+  const java = `${workspace}/app/src/main/java/com/termux/app`;
+  const activity = await readFile(`${java}/MushiActivity.java`, 'utf8');
+  expect(activity).toContain('if (MushiRuntime.enabled()) startAgent(false);');
+  expect(activity).toContain('if (optIn) new File(home, "enabled").createNewFile();');
+  expect(activity).toMatch(/"\/native\/stop"\.equals\(path\)[^}]+\.setAction\(MushiRuntime\.ACTION_STOP\)/);
+  const service = await readFile(`${java}/TermuxService.java`, 'utf8');
+  expect(service).toMatch(/case MushiRuntime\.ACTION_STOP:\s*mushiRuntime\.stop\(\);\s*updateNotification\(\);\s*break;/);
   expect(await readFile(`${workspace}/gradle.properties`, 'utf8')).toContain('minSdkVersion=28');
   const shortcuts = await readFile(`${workspace}/app/src/main/res/xml/shortcuts.xml`, 'utf8');
   expect(shortcuts).toContain('android:targetPackage="io.carmo.mushi"');

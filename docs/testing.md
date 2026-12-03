@@ -72,8 +72,9 @@ bun scripts/preview-ui.ts
 
 Open `http://127.0.0.1:4173`. The preview serves fixed local fixtures with a mocked
 bridge, no agent and no credentials/model requests. Its conversation and test
-counts are design samples, not current verification receipts. Rebuild after UI
-changes and stop the development server when finished.
+counts are design samples, not current verification receipts. Open
+`http://127.0.0.1:4173/?busy=1&queued=1` to exercise **Abort** with queued input.
+Rebuild after UI changes and stop the development server when finished.
 
 Check narrow/mobile and desktop widths, long paths, read line ranges, edit
 diffs, script highlighting, nested tools, failures/interruption, Japanese/ruby,

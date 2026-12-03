@@ -41,11 +41,34 @@ export function syntaxNodes(code: string, language: string): DocumentFragment {
   }
   return fragment;
 }
+const svgNs = 'http://www.w3.org/2000/svg';
+function svgIcon(paths: { tag: 'rect' | 'path'; attrs: Record<string, string> }[], size = 'icon-sm') {
+  const svg = document.createElementNS(svgNs, 'svg');
+  svg.setAttribute('viewBox', '0 0 16 16');
+  svg.setAttribute('aria-hidden', 'true');
+  svg.setAttribute('class', `icon ${size}`);
+  for (const item of paths) {
+    const node = document.createElementNS(svgNs, item.tag);
+    for (const [k, v] of Object.entries(item.attrs)) node.setAttribute(k, v);
+    svg.append(node);
+  }
+  return svg;
+}
+function copyIcon() {
+  return svgIcon([
+    { tag: 'rect', attrs: { x: '5.5', y: '5.5', width: '7.5', height: '7.5', rx: '1.4', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.4' } },
+    { tag: 'path', attrs: { d: 'M3.5 10.5H3a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1h6.5a1 1 0 0 1 1 1v.5', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.4', 'stroke-linecap': 'round' } },
+  ]);
+}
+function checkIcon() {
+  return svgIcon([{ tag: 'path', attrs: { d: 'M3.2 8.4L6.4 11.6 12.8 4.8', fill: 'none', stroke: 'currentColor', 'stroke-width': '1.7', 'stroke-linecap': 'round', 'stroke-linejoin': 'round' } }]);
+}
 export interface CodeOptions { title?: string; language?: string; lineStart?: number; tail?: boolean; ansi?: boolean; initialLines?: number; diff?: boolean }
 export class CodeView {
   readonly element = document.createElement('section');
   private label = document.createElement('span');
   private copyButton = document.createElement('button');
+  private copyText = document.createElement('span');
   private scroll = document.createElement('div');
   private code = document.createElement('code');
   private gutter = document.createElement('pre');
@@ -56,14 +79,19 @@ export class CodeView {
   private text = '';
   private options: CodeOptions = {};
   private count = 0;
+  private setCopyState(text: string, checked = false) {
+    this.copyText.textContent = text;
+    this.copyButton.replaceChildren(checked ? checkIcon() : copyIcon(), this.copyText);
+  }
   constructor(private copy: Copy) {
     this.element.className = 'code-block';
     const bar = document.createElement('div'); bar.className = 'code-bar';
-    this.label.className = 'code-label'; this.copyButton.type = 'button'; this.copyButton.className = 'copy-button'; this.copyButton.textContent = 'Copy';
+    this.label.className = 'code-label'; this.copyButton.type = 'button'; this.copyButton.className = 'copy-button';
+    this.setCopyState('Copy');
     this.copyButton.onclick = async () => {
-      try { await this.copy(this.options.ansi ? plainTerminal(this.text) : this.text); this.copyButton.textContent = 'Copied'; }
-      catch { this.copyButton.textContent = 'Copy failed'; }
-      setTimeout(() => { this.copyButton.textContent = 'Copy'; }, 1800);
+      try { await this.copy(this.options.ansi ? plainTerminal(this.text) : this.text); this.setCopyState('Copied', true); }
+      catch { this.setCopyState('Copy failed'); }
+      setTimeout(() => { this.setCopyState('Copy'); }, 1800);
     };
     bar.append(this.label, this.copyButton);
     this.scroll.className = 'code-scroll'; this.scroll.dataset.scroll = 'code';

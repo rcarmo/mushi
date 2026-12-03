@@ -9,6 +9,7 @@ import java.io.File;
 /** Uses the upstream AppShell/TermuxTask runner, environment and notification. */
 final class MushiRuntime {
     static final String ACTION_START = "io.carmo.mushi.START";
+    static final String ACTION_STOP = "io.carmo.mushi.STOP";
     private final TermuxService service;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private AppShell task;

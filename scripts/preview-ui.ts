@@ -16,15 +16,28 @@ const view = {
 };
 const fixture = `window.previewView=${JSON.stringify(view).replace(/</g, '\\u003c')};
 window.previewCalls=[];
+let enabled=true, revision=1;
+const params=new URLSearchParams(location.search);
+if(params.has('busy'))window.previewView.docs['pi.live']={run:{taskId:1}};
+if(params.has('queued'))window.previewView.docs['pi.inbox']={count:1};
 window.MushiNative={postMessage(raw){const req=JSON.parse(raw);window.previewCalls.push(req);let value={};
 const url=new URL(req.path,'https://mushi.invalid');
-if(url.pathname==='/api/state')value={epoch:'preview',revision:1,transcriptRevision:1,transcript:{total:window.previewView.entries.length,pageLimit:12,boundary:JSON.stringify(window.previewView.entries.length?[window.previewView.entries[0].id,window.previewView.entries[0].head??null]:[]) },view:{conversation:window.previewView.conversation,docs:window.previewView.docs,docsTruncated:false},configured:false,authBusy:false,runtime:{engine:'bun',version:'1.4.5'},model:{provider:'openai-codex',modelId:'gpt-5'}};
+if(url.pathname==='/api/state'&&!enabled){queueMicrotask(()=>window.mushiReply(req.id,{error:'Agent is stopped'}));return;}
+if(url.pathname==='/native/start')enabled=true;
+else if(url.pathname==='/native/stop')enabled=false;
+else if(url.pathname==='/api/abort'){window.previewView.docs['pi.live']={};window.previewView.docs['pi.inbox']={items:[]};revision++;}
+else if(url.pathname==='/native/status')value={enabled,starting:false};
+else if(url.pathname==='/api/state'){
+const unchanged=url.searchParams.get('epoch')==='preview'&&url.searchParams.get('revision')===String(revision);
+value={epoch:'preview',revision,transcriptRevision:1,transcript:{total:window.previewView.entries.length,pageLimit:12,boundary:JSON.stringify(window.previewView.entries.length?[window.previewView.entries[0].id,window.previewView.entries[0].head??null]:[]) },...(unchanged?{unchanged:true}:{view:{conversation:window.previewView.conversation,docs:window.previewView.docs,docsTruncated:false}}),configured:false,authBusy:false,runtime:{engine:'bun',version:'1.4.5'},model:{provider:'openai-codex',modelId:'gpt-5'}};
+}
 else if(url.pathname==='/api/transcript'){const limit=Math.max(1,Math.min(12,Number(url.searchParams.get('limit')||12)));const before=url.searchParams.has('before')?Number(url.searchParams.get('before')):window.previewView.entries.length;const end=Math.max(0,Math.min(window.previewView.entries.length,before));const start=Math.max(0,end-limit);value={epoch:'preview',revision:1,start,end,total:window.previewView.entries.length,hasMore:start>0,entries:window.previewView.entries.slice(start,end).map(entry=>({entry,truncated:false}))};}
 else if(req.path==='/api/auth')value={providers:[],login:null};
 else if(req.path==='/api/models')value=[];
 queueMicrotask(()=>window.mushiReply(req.id,{value}));}};`;
 const server = Bun.serve({ hostname: '127.0.0.1', port: 4173, async fetch(request) {
   const path = new URL(request.url).pathname;
+  if (path === '/favicon.ico') return new Response(null, { status: 204 });
   if (path === '/fixture.js') return new Response(fixture, { headers: { 'Content-Type': 'text/javascript', 'Cache-Control': 'no-store' } });
   if (path === '/') {
     const html = await Bun.file(join(root, 'build/assets/mushi/index.html')).text();

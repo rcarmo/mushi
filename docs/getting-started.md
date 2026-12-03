@@ -111,8 +111,12 @@ Model readings are not guaranteed to be linguistically perfect.
 
 Closing the screen does not stop the foreground agent. A notification and the
 Termux-based service keep its lifecycle separate from the WebView. Restart and
-boot recovery are opt-in through **Start**; **Stop** removes that opt-in and asks
-the agent to close while preserving pending durable work.
+boot recovery are opt-in through **Start**. To turn the service off, choose
+**Settings → Advanced → Stop background agent**. This disables boot recovery
+and closes the agent while preserving pending durable work.
+
+To cancel an active run without shutting down the service, use **Abort** next
+to **Send**. Aborting also discards queued inputs.
 
 Android force-stop, Doze, OEM battery policies, reboot restrictions and device
 resource pressure can still suspend or kill work. Wake locks consume battery and

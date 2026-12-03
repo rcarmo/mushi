@@ -146,6 +146,7 @@ these local actions in
 | `POST /native/open-link` | `{ url }`; validate HTTPS and ask for native confirmation |
 | `POST /native/auth-browser` | `{ provider }`; open only the active login's exact verification URL |
 | `POST /native/auth-copy` | `{ provider }`; copy only an active, unexpired public device code |
+| `GET /native/status` | Return `{ enabled, starting }` from the Android side, even if the agent socket is unavailable |
 | `GET /native/log` | Return `{ text }` containing a bounded runtime-log tail |
 | `GET /native/licenses` | Return `{ text }` from packaged third-party notices |
 

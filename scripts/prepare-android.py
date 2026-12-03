@@ -41,7 +41,7 @@ patch('app/build.gradle', '    defaultConfig {', '''    defaultConfig {
         ndk { abiFilters(*mushiArchitectures.collect { mushiAbiMap[it] }) }''')
 version = json.loads((root / 'package.json').read_text())['version']
 patch('app/build.gradle', '        versionName "0.118.0"', f'        versionName {json.dumps(version)}')
-patch('app/build.gradle', '        versionCode 118', '        versionCode 120')
+patch('app/build.gradle', '        versionCode 118', '        versionCode 121')
 patch('app/build.gradle', '    def appVersionName = System.getenv("TERMUX_APP_VERSION_NAME") ?: ""\n', '')
 patch('app/build.gradle', '        if (appVersionName) versionName = appVersionName\n', '')
 patch('app/build.gradle', 'android {\n    namespace "com.termux"', '''def mushiAbiMap = [aarch64: 'arm64-v8a', arm: 'armeabi-v7a', i686: 'x86', x86_64: 'x86_64']
@@ -97,7 +97,15 @@ patch('gradle.properties', 'minSdkVersion=21', 'minSdkVersion=28')
 service = 'app/src/main/java/com/termux/app/TermuxService.java'
 patch(service, '    private final IBinder mBinder = new LocalBinder();', '    private final IBinder mBinder = new LocalBinder();\n    private MushiRuntime mushiRuntime;')
 patch(service, '        runStartForeground();\n\n        SystemEventReceiver.registerPackageUpdateEvents(this);', '        runStartForeground();\n        mushiRuntime = new MushiRuntime(this);\n\n        SystemEventReceiver.registerPackageUpdateEvents(this);')
-patch(service, '                case TERMUX_SERVICE.ACTION_STOP_SERVICE:', '                case MushiRuntime.ACTION_START:\n                    mushiRuntime.ensure();\n                    break;\n                case TERMUX_SERVICE.ACTION_STOP_SERVICE:\n                    mushiRuntime.stop();')
+patch(service, '                case TERMUX_SERVICE.ACTION_STOP_SERVICE:', '''                case MushiRuntime.ACTION_START:
+                    mushiRuntime.ensure();
+                    break;
+                case MushiRuntime.ACTION_STOP:
+                    mushiRuntime.stop();
+                    updateNotification();
+                    break;
+                case TERMUX_SERVICE.ACTION_STOP_SERVICE:
+                    mushiRuntime.stop();''')
 patch(service, '''        // If this service really do get killed, there is no point restarting it automatically - let the user do on next
         // start of {@link Term):''', '        // Resume opted-in durable work after a system-initiated restart.')
 patch(service, '        return Service.START_NOT_STICKY;', '        return MushiRuntime.enabled() ? Service.START_STICKY : Service.START_NOT_STICKY;')
@@ -114,6 +122,7 @@ patch(manifest, '''            <intent-filter>
             </intent-filter>''', '')
 patch(manifest, '        <activity\n            android:name=".app.TermuxActivity"', '''        <activity android:name=".app.MushiActivity" android:exported="true"
             android:label="Mushi" android:windowSoftInputMode="adjustResize"
+            android:configChanges="uiMode"
             android:theme="@style/Theme.TermuxActivity.DayNight.NoActionBar">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

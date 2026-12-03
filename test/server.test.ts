@@ -76,3 +76,19 @@ test('bundled daemon serves only the private socket and validates requests', asy
     await rm(directory, { recursive: true, force: true });
   }
 }, 15000);
+
+test('Android launch exits cleanly if Stop removed opt-in before socket bind', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'mushi-disabled-'));
+  const child = Bun.spawn([process.execPath, 'build/assets/mushi/agent.mjs'], {
+    env: { ...process.env, MUSHI_HOME: directory, MUSHI_REQUIRE_ENABLED: '1' },
+    stdout: 'pipe', stderr: 'pipe', timeout: 5000,
+  });
+  try {
+    expect(await child.exited).toBe(0);
+    expect(await new Response(child.stdout).text()).not.toContain('Mushi ready');
+    await expect(stat(join(directory, 'agent.sock'))).rejects.toMatchObject({ code: 'ENOENT' });
+  } finally {
+    child.kill(); await child.exited;
+    await rm(directory, { recursive: true, force: true });
+  }
+}, 15000);

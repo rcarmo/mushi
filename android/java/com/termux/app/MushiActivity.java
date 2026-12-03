@@ -6,10 +6,12 @@ import android.content.Intent;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
+import android.content.res.Configuration;
 import android.net.LocalSocket;
 import android.net.LocalSocketAddress;
 import android.net.Uri;
 import android.os.Bundle;
+import android.view.View;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
@@ -36,7 +38,8 @@ public final class MushiActivity extends Activity {
     private static final Pattern TRANSCRIPT_QUERY = Pattern.compile("/api/transcript\\?epoch=([A-Za-z0-9-]{1,80})&revision=([0-9]{1,12})(?:&before=([0-9]{1,12}))?");
     private WebView web;
     private final ExecutorService io = Executors.newFixedThreadPool(3);
-    private volatile boolean destroyed;
+    private volatile boolean destroyed, starting;
+    private volatile String theme;
     private final Set<String> routes = new HashSet<>(Arrays.asList(
         "GET /api/state", "GET /api/transcript", "GET /api/models", "POST /api/config", "POST /api/submit",
         "POST /api/abort", "POST /api/reset", "GET /api/auth", "POST /api/auth/start",
@@ -45,6 +48,7 @@ public final class MushiActivity extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         web = new WebView(this);
+        applyTheme(getResources().getConfiguration());
         setContentView(web);
         WebSettings settings = web.getSettings();
         settings.setJavaScriptEnabled(true);
@@ -58,6 +62,7 @@ public final class MushiActivity extends Activity {
         web.addJavascriptInterface(new Bridge(), "MushiNative");
         web.setWebViewClient(new WebViewClient() {
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest req) { return true; }
+            @Override public void onPageFinished(WebView view, String url) { updatePageTheme(); }
             @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest req) {
                 Uri uri = req.getUrl();
                 String path = uri.getPath();
@@ -65,8 +70,18 @@ public final class MushiActivity extends Activity {
                     ("/".equals(path) || "/app.js".equals(path) || "/style.css".equals(path) || "/mushi.svg".equals(path))) {
                     String name = "/".equals(path) ? "index.html" : path.substring(1);
                     String mime = name.endsWith(".js") ? "text/javascript" : name.endsWith(".css") ? "text/css" : name.endsWith(".svg") ? "image/svg+xml" : "text/html";
-                    try { return new WebResourceResponse(mime, "UTF-8", getAssets().open("mushi/" + name)); }
-                    catch (IOException ignored) { }
+                    try {
+                        if ("/".equals(path)) {
+                            // Seed the mode before first paint, even if this WebView reports the wrong media preference.
+                            try (InputStream in = getAssets().open("mushi/index.html"); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+                                byte[] buffer = new byte[4096]; int n;
+                                while ((n = in.read(buffer)) != -1) out.write(buffer, 0, n);
+                                String html = out.toString("UTF-8").replace("<html lang=\"en\">", "<html lang=\"en\" data-theme=\"" + theme + "\">");
+                                return new WebResourceResponse(mime, "UTF-8", new ByteArrayInputStream(html.getBytes(StandardCharsets.UTF_8)));
+                            }
+                        }
+                        return new WebResourceResponse(mime, "UTF-8", getAssets().open("mushi/" + name));
+                    } catch (IOException ignored) { }
                 }
                 return new WebResourceResponse("text/plain", "UTF-8", new ByteArrayInputStream(new byte[0]));
             }
@@ -74,39 +89,72 @@ public final class MushiActivity extends Activity {
         web.loadUrl(ORIGIN + "/");
         // An opted-in existing installation should load updated agent assets
         // when reopened, without silently enabling a previously stopped service.
-        if (MushiRuntime.enabled()) startAgent();
+        if (MushiRuntime.enabled()) startAgent(false);
     }
 
-    private void startAgent() {
-        TermuxInstaller.setupBootstrapIfNeeded(this, () -> io.execute(() -> {
-            try {
-                File home = new File(TermuxConstants.TERMUX_HOME_DIR_PATH, ".mushi");
-                if (!home.isDirectory() && !home.mkdirs()) throw new IOException("Cannot create agent directory");
-                // Install atomically and restart a changed agent bundle without
-                // deleting durable state or disabling background recovery.
-                boolean agentChanged = false;
-                for (String name : new String[]{"codemode-worker.mjs", "quickjs.wasm", "start-agent.sh", "agent.mjs"}) {
-                    File installed = new File(home, name);
-                    byte[] previous = installed.isFile() ? digest(installed) : null;
-                    File tmp = new File(home, name + ".tmp");
-                    try (InputStream in = getAssets().open("mushi/" + name); OutputStream out = new FileOutputStream(tmp)) {
-                        byte[] buffer = new byte[8192]; int n;
-                        while ((n = in.read(buffer)) != -1) out.write(buffer, 0, n);
+    private void applyTheme(Configuration config) {
+        boolean dark = (config.uiMode & Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES;
+        theme = dark ? "dark" : "light";
+        int background = dark ? 0xff111315 : 0xfff6f8f4;
+        web.setBackgroundColor(background);
+        getWindow().setStatusBarColor(background);
+        getWindow().setNavigationBarColor(background);
+        View decor = getWindow().getDecorView();
+        int lightBars = View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR;
+        int flags = decor.getSystemUiVisibility();
+        decor.setSystemUiVisibility(dark ? flags & ~lightBars : flags | lightBars);
+    }
+
+    private void updatePageTheme() {
+        if (!destroyed) web.evaluateJavascript("document.documentElement.dataset.theme = " + JSONObject.quote(theme), null);
+    }
+
+    @Override public void onConfigurationChanged(Configuration config) {
+        super.onConfigurationChanged(config);
+        applyTheme(config);
+        updatePageTheme();
+    }
+
+    private void startAgent(boolean optIn) {
+        if (starting || destroyed) return;
+        starting = true;
+        TermuxInstaller.setupBootstrapIfNeeded(this, () -> {
+            if (destroyed) return;
+            io.execute(() -> {
+                try {
+                    if (!optIn && !MushiRuntime.enabled()) return;
+                    File home = new File(TermuxConstants.TERMUX_HOME_DIR_PATH, ".mushi");
+                    if (!home.isDirectory() && !home.mkdirs()) throw new IOException("Cannot create agent directory");
+                    // Install atomically and restart a changed agent bundle without
+                    // deleting durable state or disabling background recovery.
+                    boolean agentChanged = false;
+                    for (String name : new String[]{"codemode-worker.mjs", "quickjs.wasm", "start-agent.sh", "agent.mjs"}) {
+                        File installed = new File(home, name);
+                        byte[] previous = installed.isFile() ? digest(installed) : null;
+                        File tmp = new File(home, name + ".tmp");
+                        try (InputStream in = getAssets().open("mushi/" + name); OutputStream out = new FileOutputStream(tmp)) {
+                            byte[] buffer = new byte[8192]; int n;
+                            while ((n = in.read(buffer)) != -1) out.write(buffer, 0, n);
+                        }
+                        if (previous != null && !Arrays.equals(previous, digest(tmp))) agentChanged = true;
+                        if (!tmp.renameTo(installed)) throw new IOException("Cannot install " + name);
                     }
-                    if (previous != null && !Arrays.equals(previous, digest(tmp))) agentChanged = true;
-                    if (!tmp.renameTo(installed)) throw new IOException("Cannot install " + name);
-                }
-                new File(home, "enabled").createNewFile();
-                if (agentChanged) {
-                    try { socketRequest("POST", "/api/shutdown", "{}"); }
-                    catch (IOException ignored) { /* No running daemon; the service will start the new bundle. */ }
-                }
-                runOnUiThread(() -> {
-                    Intent intent = new Intent(MushiActivity.this, TermuxService.class).setAction(MushiRuntime.ACTION_START);
-                    if (android.os.Build.VERSION.SDK_INT >= 26) startForegroundService(intent); else startService(intent);
-                });
-            } catch (Exception e) { notifyError(e); }
-        }));
+                    // Only the explicit Start action can restore opt-in. An
+                    // automatic asset refresh must not undo a concurrent Stop.
+                    if (optIn) new File(home, "enabled").createNewFile();
+                    else if (!MushiRuntime.enabled()) return;
+                    if (agentChanged) {
+                        try { socketRequest("POST", "/api/shutdown", "{}"); }
+                        catch (IOException ignored) { /* No running daemon; the service will start the new bundle. */ }
+                    }
+                    runOnUiThread(() -> {
+                        Intent intent = new Intent(MushiActivity.this, TermuxService.class).setAction(MushiRuntime.ACTION_START);
+                        if (android.os.Build.VERSION.SDK_INT >= 26) startForegroundService(intent); else startService(intent);
+                    });
+                } catch (Exception e) { notifyError(e); }
+                finally { starting = false; }
+            });
+        });
     }
 
     private static byte[] digest(File file) throws Exception {
@@ -136,7 +184,7 @@ public final class MushiActivity extends Activity {
                     String method = req.getString("method"), path = req.getString("path");
                     String result;
                     if ("POST".equals(method) && "/native/start".equals(path)) {
-                        runOnUiThread(() -> startAgent()); result = "{\"ok\":true}";
+                        runOnUiThread(() -> startAgent(true)); result = "{\"ok\":true}";
                     } else if ("POST".equals(method) && "/native/copy-text".equals(path)) {
                         String text = req.getJSONObject("body").getString("text");
                         if (text.length() > 65536) throw new IOException("Clipboard limit: 64K characters");
@@ -194,13 +242,15 @@ public final class MushiActivity extends Activity {
                         result = "{\"ok\":true}";
                     } else if ("POST".equals(method) && "/native/stop".equals(path)) {
                         runOnUiThread(() -> startService(new Intent(MushiActivity.this, TermuxService.class)
-                            .setAction(TermuxConstants.TERMUX_APP.TERMUX_SERVICE.ACTION_STOP_SERVICE))); result = "{}";
+                            .setAction(MushiRuntime.ACTION_STOP))); result = "{}";
                     } else if ("GET".equals(method) && "/native/licenses".equals(path)) {
                         try (InputStream in = getAssets().open("mushi/THIRD_PARTY_LICENSES.txt"); ByteArrayOutputStream text = new ByteArrayOutputStream()) {
                             byte[] bytes = new byte[8192]; int n;
                             while ((n = in.read(bytes)) != -1) text.write(bytes, 0, n);
                             result = new JSONObject().put("text", text.toString("UTF-8")).toString();
                         }
+                    } else if ("GET".equals(method) && "/native/status".equals(path)) {
+                        result = new JSONObject().put("enabled", MushiRuntime.enabled()).put("starting", starting).toString();
                     } else if ("GET".equals(method) && "/native/log".equals(path)) {
                         File file = new File(TermuxConstants.TERMUX_HOME_DIR_PATH, ".mushi/runtime.log");
                         String tail = "No runtime log yet. Tap Start to install and run the agent.";

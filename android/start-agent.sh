@@ -25,7 +25,7 @@ echo "Mushi runtime: Bun $("$PREFIX/bin/bun" --version)"
 delay=2
 while [ -f "$MUSHI_HOME/enabled" ]; do
   started=$SECONDS
-  "$PREFIX/bin/bun" "$MUSHI_HOME/agent.mjs" && status=0 || status=$?
+  MUSHI_REQUIRE_ENABLED=1 "$PREFIX/bin/bun" "$MUSHI_HOME/agent.mjs" && status=0 || status=$?
   [ -f "$MUSHI_HOME/enabled" ] || exit 0
   echo "Agent exited ($status); reopening committed state in ${delay}s"
   sleep "$delay"

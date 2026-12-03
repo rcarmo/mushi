@@ -9,7 +9,11 @@ step.** Those actions can remove source code, credentials and recovery state.
 ## Collect useful diagnostics
 
 In Mushi, open **Settings → Advanced → Logs** for a bounded runtime-log tail.
-**Terminal** opens the fallback shell when the userland is installed. The main
+**Reconnecting…** means the agent is enabled but the UI missed a socket reply;
+**Stopped** means the agent is disabled. If **Agent unavailable** persists, look
+for `Agent exited (...)` and the preceding error in Logs. That distinguishes a
+restarting daemon from a missed reply. **Terminal** opens the fallback shell
+when the userland is installed. The main
 private locations are:
 
 ```text
@@ -78,8 +82,9 @@ instead of deleting them blindly.
 ### Work stops when the screen closes or after reboot
 
 The foreground service is separate from the WebView, but Android/OEM policies
-can still stop it. Check that **Start** enabled recovery and **Stop** was not
-used. Reopen Mushi and Start manually after force-stop or OEM restrictions. Check
+can still stop it. Check that **Start** enabled recovery and that **Stop
+background agent** was not used in **Settings → Advanced**. Reopen Mushi and
+tap **Start** after force-stop or OEM restrictions. Check
 notification/background/battery settings appropriate to the device. A wake lock
 consumes power and does not defeat force-stop or guarantee process survival.
 

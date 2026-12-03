@@ -1,5 +1,5 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
-import { chmod, mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { BACKGROUND_CONTEXT as ctx } from '@earendil-works/chord/context';
 import { createAuthModels, DeviceLoginManager, isDeviceProvider, isProvider, type ProviderId } from './auth.ts';
@@ -42,9 +42,10 @@ try {
 const agent = await openAgent(directory, models, config);
 const epoch = crypto.randomUUID();
 void agent.harness.closed.then(end => { if (end.kind === 'failed') process.exit(1); });
+let resumeOnStartup = false;
 if (config) {
   await agent.conversation.configure({ model: { provider: config.provider, modelId: config.modelId } }, ctx);
-  if (await isConfigured(config)) agent.resume();
+  resumeOnStartup = await isConfigured(config);
 }
 
 async function body(req: IncomingMessage): Promise<Record<string, unknown>> {
@@ -76,9 +77,9 @@ function nonNegativeInteger(value: string | null) {
 async function requireIdle() {
   if ((await agent.harness.inspect(ctx)).tasks.length) throw new Error('Abort the active run before changing authentication/settings');
 }
-async function isConfigured(selected = config) {
+async function isConfigured(selected = config, signal?: AbortSignal) {
   return !!selected && await auth.connected(selected.provider) &&
-    (await models.getAvailable(selected.provider)).some(model => model.id === selected.modelId);
+    (await models.getAvailable(selected.provider, { signal })).some(model => model.id === selected.modelId);
 }
 async function catalog() {
   const saved = await credentials.list();
@@ -94,12 +95,17 @@ async function route(req: IncomingMessage, res: ServerResponse) {
   switch (`${req.method} ${url.pathname}`) {
     case 'GET /api/state': {
       const selected = config;
+      let configured = false, configurationError = false;
+      // A slow or failing provider check does not mean the socket or daemon stopped.
+      try { configured = await isConfigured(selected, AbortSignal.timeout(1500)); }
+      catch { configurationError = true; }
       const unchanged = url.searchParams.get('epoch') === epoch && nonNegativeInteger(url.searchParams.get('revision')) === agent.revision;
       return reply(res, 200, {
         epoch, revision: agent.revision, transcriptRevision: agent.transcriptRevision,
         transcript: { total: agent.state.entries.length, pageLimit: TRANSCRIPT_PAGE_LIMIT, boundary: transcriptBoundary(agent.state) },
         ...(unchanged ? { unchanged: true } : { view: boundedView(agent.state) }),
-        configured: await isConfigured(selected), authBusy: auth.busy, runtime: { engine: 'bun', version: process.versions.bun },
+        configured: configured && selected === config, ...(configurationError ? { configurationError: true } : {}),
+        authBusy: auth.busy, runtime: { engine: 'bun', version: process.versions.bun },
         model: selected ? { provider: selected.provider, modelId: selected.modelId } : null,
       });
     }
@@ -201,4 +207,11 @@ async function shutdown() {
 }
 process.on('SIGTERM', () => { void shutdown(); });
 process.on('SIGINT', () => { void shutdown(); });
-console.log(`Mushi ready on app-private Unix socket · Bun ${process.versions.bun}`);
+// A Stop before bind cannot send /api/shutdown. Recheck after bind so
+// the Android supervisor cannot leave a just-started daemon running.
+if (process.env.MUSHI_REQUIRE_ENABLED === '1' &&
+    !(await stat(join(directory, 'enabled')).then(file => file.isFile(), () => false))) await shutdown();
+if (!shuttingDown) {
+  if (resumeOnStartup) agent.resume();
+  console.log(`Mushi ready on app-private Unix socket · Bun ${process.versions.bun}`);
+}

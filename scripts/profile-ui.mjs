@@ -48,10 +48,11 @@ const epoch = crypto.randomUUID();
 const sourceBytes = new TextEncoder().encode(JSON.stringify(viewTemplate)).byteLength;
 const fixtureSource = `
 const profileFixture=${JSON.stringify(viewTemplate)};
-let profileEpoch=${JSON.stringify(epoch)}, profileTranscriptRevision=1, profileStateRevision=1, profileCompaction=null, disconnectNextState=false;
+let profileEpoch=${JSON.stringify(epoch)}, profileTranscriptRevision=1, profileStateRevision=1, profileCompaction=null, disconnectNextState=false, runtimeEnabled=true;
 const uuidPattern=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 window.__profile = { stateCalls: 0, transcriptCalls: 0, replyBytes: 0, streamTokens: 0, phase: 'loading', mutations: 0, stateTimes: [], statePaths: [], transcriptPaths: [], disconnectCalls: 0, protocolErrors: [] };
 window.__profile.disconnect = () => { disconnectNextState=true; };
+window.__profile.stop = () => { runtimeEnabled=false; };
 window.__profile.append = () => {
   const id=profileFixture.entries.length+1;
   profileFixture.entries.push({id,kind:'pi.user',model:[{role:'user',content:'Append marker: localized history continues without duplicating earlier pages.'}]});
@@ -85,7 +86,7 @@ window.MushiNative={postMessage(raw){
         generation:{message:{role:'assistant',content:[{type:'text',text:streamText}]}}
       };
     }
-    if(disconnectNextState) {
+    if(!runtimeEnabled || disconnectNextState) {
       disconnectNextState=false; window.__profile.disconnectCalls++;
       queueMicrotask(()=>window.mushiReply(req.id,{error:'Offline fixture disconnect'}));
       return;
@@ -100,6 +101,8 @@ window.MushiNative={postMessage(raw){
     value={epoch:profileEpoch,revision,transcriptRevision:profileTranscriptRevision,transcript:{total:base.entries.length,pageLimit:12,boundary},
       ...(unchanged ? {unchanged:true} : {view:paged ? bounded : base}),
       configured:false,authBusy:false,runtime:{engine:'bun',version:'offline-profile'},model:{provider:'fixture',modelId:'localized'}};
+  } else if(url.pathname==='/native/status') {
+    value={enabled:runtimeEnabled,starting:false};
   } else if(url.pathname==='/api/transcript') {
     window.__profile.transcriptCalls++;
     window.__profile.transcriptPaths.push(req.path);
@@ -216,8 +219,8 @@ try {
       paths: window.__profile.statePaths.slice(),
     }));
     await page.evaluate(() => window.__profile.disconnect());
-    await page.waitForFunction(() => document.getElementById('status')?.textContent === 'Stopped', undefined, { timeout: 5000 });
-    await page.waitForFunction(previous => window.__profile.stateCalls > previous.calls + 2 && document.getElementById('status')?.textContent !== 'Stopped' && document.getElementById('start')?.hidden, reconnect, { timeout: 6000 });
+    await page.waitForFunction(() => document.getElementById('status')?.textContent === 'Reconnecting…' && document.getElementById('start')?.hidden && !document.getElementById('stop')?.hidden, undefined, { timeout: 5000 });
+    await page.waitForFunction(previous => window.__profile.stateCalls > previous.calls + 2 && ['Ready', 'Working…'].includes(document.getElementById('status')?.textContent), reconnect, { timeout: 6000 });
     const afterReconnect = await page.evaluate(() => ({
       calls: window.__profile.stateCalls,
       transcriptCalls: window.__profile.transcriptCalls,
@@ -233,7 +236,8 @@ try {
     const reconnectTranscriptDelta = afterReconnect.transcriptCalls - reconnect.transcriptCalls;
     result.contract.reconnect = {
       disconnected: true,
-      reconnected: afterReconnect.status !== 'Stopped',
+      displayedWhileOffline: 'Reconnecting…',
+      reconnected: ['Ready', 'Working…'].includes(afterReconnect.status),
       freshSyncPath: freshIndex >= 0 ? reconnectPaths[freshIndex] : null,
       revisionedPath: revisionAfterFresh ?? null,
       disconnectCalls: afterReconnect.disconnectCalls,
@@ -244,6 +248,9 @@ try {
     if (!revisionAfterFresh) throw new Error(`Reconnect did not resume UUID/revision requests: ${JSON.stringify(reconnectPaths)}`);
     if (afterReconnect.rows < 12) throw new Error(`Reconnect lost the committed transcript rows: ${afterReconnect.rows}`);
     if (afterReconnect.errors.length) throw new Error(`Protocol errors during reconnect: ${JSON.stringify(afterReconnect.errors)}`);
+    await page.evaluate(() => window.__profile.stop());
+    await page.waitForFunction(() => document.getElementById('status')?.textContent === 'Stopped' && !document.getElementById('start')?.hidden && document.getElementById('stop')?.hidden, undefined, { timeout: 5000 });
+    result.contract.intentionalStop = true;
   }
   if (!forceFullHistory) {
     const protocolErrors = await page.evaluate(() => window.__profile.protocolErrors.slice());
