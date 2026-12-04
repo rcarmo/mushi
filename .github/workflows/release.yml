@@ -51,7 +51,7 @@ jobs:
             commit=$(jq -er 'select(.type == "commit") | .sha' <<< "$ref")
             # Never sign a tag outside the trusted main history.
             [[ $(gh api "repos/$GH_REPO/compare/$commit...$GITHUB_SHA" --jq .merge_base_commit.sha) == "$commit" ]]
-            gh release view "$TAG" --json isDraft,tagName | jq -e --arg tag "$TAG" '.isDraft and .tagName == $tag'
+            # Draft visibility requires write access; the isolated attach job checks it.
             branch=$TAG
             version=${TAG#v}
           else
