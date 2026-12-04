@@ -233,11 +233,14 @@ Android Bun presence, absence of a Node fallback and exclusion of host-only
 Bionic test libraries. This catches stale native `.incbin` payloads; the mere
 existence of a fresh ZIP outside the APK is insufficient.
 
-Debug builds use the local private debug key, not Termux's public untrusted test
-key. Existing installs can only update with a matching signing certificate.
-There is no turnkey release-signing pipeline in this repository: a production
-release requires a private release key, upstream-compatible signing configuration,
-artifact verification and compliance review. Never commit signing keys.
+Local debug builds use the builder's debug key, not Termux's public test key.
+The ordinary Android CI job also creates a debug APK; its signing certificate
+can change between runs. The separate signing workflow gives distributed APKs a
+stable certificate. They are still debug builds, not Play Store builds.
+
+For an in-place update, the package ID and signing certificate must match the
+installed app. A new stable certificate cannot update an older APK signed with
+a different CI debug key. Uninstalling erases app-private data.
 
 ## CI
 
@@ -265,11 +268,28 @@ by the lock digest) and set the repository Actions variable
 and SHA-256 of every archive, regardless of source. Without a configured mirror,
 a cache miss uses the live Termux repositories.
 
-To attach a tagged build to a GitHub Release, create a draft for the existing
-`vX.Y.Z` tag, then run [Stage release assets](../.github/workflows/release.yml)
-with that tag and the successful Android workflow run ID. It checks the tag's
-commit and artifact checksum before attaching the two files. Review the draft
-and publish it separately.
+### Sign an APK for distribution
+
+Run [Sign Android APK and stage release assets](../.github/workflows/release.yml)
+from `main`. With no tag, pass a successful Android workflow run ID for the same
+commit on `main`. The signed `mushi-arm64.apk` and `SHA256SUMS` are uploaded as the
+`mushi-apk-arm64-signed` workflow artifact. No GitHub Release is created.
+
+To stage a public release, first create a draft for the existing `vX.Y.Z` tag.
+Run the signing workflow with the tag and its successful Android workflow run
+ID. The workflow checks the tag is in `main`'s history and the Android run
+belongs to that exact tag and commit, then attaches the signed files to the
+existing draft. Review and publish the draft separately.
+
+The `android-signing` GitHub environment is restricted to `main`. It holds
+`MUSHI_KEYSTORE_B64` (a base64-encoded PKCS#12 keystore with alias `mushi`) and
+`MUSHI_KEYSTORE_PASSWORD` (the store and key password). The signing job decodes
+the keystore only in a temporary directory, removes it on exit, and checks the
+APK against the public certificate fingerprint in
+[`.github/android-signing-cert.sha256`](../.github/android-signing-cert.sha256).
+The build job does not receive signing secrets. Keep a recoverable private backup
+of the keystore and its password outside GitHub; never commit either or rotate
+the signing key without an upgrade plan.
 
 CI does not run Android device or live-provider tests. See [Testing](testing.md)
 for Android runtime verification.

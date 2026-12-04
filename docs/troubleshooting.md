@@ -98,6 +98,15 @@ a live lock is held; do not delete it to bypass ownership.
 
 ## Authentication and models
 
+### Fields or sign-in are unavailable in Settings
+
+Sign-in is only available in the Android app, not the local preview. In the app,
+check the header: if it shows **Stopped**, tap **Start** before saving settings.
+If the model list failed to load, use **Retry loading models**. For persistently
+unresponsive fields, update Android System WebView if an update is available.
+Report your Android and WebView versions and the exact message in Settings.
+Do not include your API key or device code.
+
 ### Device code expired, browser approval completed too late, or app restarted
 
 Cancel/start a new attempt and use its new code. Pending device grants are

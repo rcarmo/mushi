@@ -41,7 +41,7 @@ patch('app/build.gradle', '    defaultConfig {', '''    defaultConfig {
         ndk { abiFilters(*mushiArchitectures.collect { mushiAbiMap[it] }) }''')
 version = json.loads((root / 'package.json').read_text())['version']
 patch('app/build.gradle', '        versionName "0.118.0"', f'        versionName {json.dumps(version)}')
-patch('app/build.gradle', '        versionCode 118', '        versionCode 121')
+patch('app/build.gradle', '        versionCode 118', '        versionCode 122')
 patch('app/build.gradle', '    def appVersionName = System.getenv("TERMUX_APP_VERSION_NAME") ?: ""\n', '')
 patch('app/build.gradle', '        if (appVersionName) versionName = appVersionName\n', '')
 patch('app/build.gradle', 'android {\n    namespace "com.termux"', '''def mushiAbiMap = [aarch64: 'arm64-v8a', arm: 'armeabi-v7a', i686: 'x86', x86_64: 'x86_64']

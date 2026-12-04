@@ -217,10 +217,14 @@ public final class MushiActivity extends Activity {
                     } else if ("POST".equals(method) && "/native/terminal".equals(path)) {
                         runOnUiThread(() -> startActivity(new Intent(MushiActivity.this, TermuxActivity.class))); result = "{}";
                     } else if ("POST".equals(method) && ("/native/auth-browser".equals(path) || "/native/auth-copy".equals(path))) {
-                        String provider = req.getJSONObject("body").getString("provider");
+                        JSONObject action = req.getJSONObject("body");
+                        String provider = action.getString("provider"), attemptId = action.getString("attemptId");
                         if (!"openai-codex".equals(provider) && !"github-copilot".equals(provider)) throw new IOException("Unsupported sign-in provider");
                         JSONObject login = new JSONObject(socketRequest("GET", "/api/auth", "{}")).optJSONObject("login");
-                        if (login == null || !provider.equals(login.optString("provider"))) throw new IOException("No pending sign-in for this provider");
+                        if (login == null || !provider.equals(login.optString("provider")) || !attemptId.equals(login.optString("id")))
+                            throw new IOException("The sign-in attempt changed; check the current device code");
+                        String phase = login.optString("phase");
+                        if (!"waiting".equals(phase) && !"authorizing".equals(phase)) throw new IOException("No active device code; check sign-in status");
                         JSONObject device = login.optJSONObject("device");
                         if (device == null || device.optLong("expiresAt") <= System.currentTimeMillis()) throw new IOException("No active device code; start sign-in again");
                         String url = device.getString("verificationUri");
@@ -229,7 +233,9 @@ public final class MushiActivity extends Activity {
                         String userCode = device.getString("userCode");
                         if (!userCode.matches("[a-zA-Z0-9 -]{4,64}")) throw new IOException("Invalid device code");
                         final boolean copy = "/native/auth-copy".equals(path);
+                        final String requestId = id;
                         runOnUiThread(() -> {
+                            if (destroyed) return;
                             try {
                                 if (copy) {
                                     ClipboardManager clipboard = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
@@ -237,9 +243,14 @@ public final class MushiActivity extends Activity {
                                 } else {
                                     startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE));
                                 }
-                            } catch (RuntimeException error) { notifyError(new IOException("Could not open browser/copy code on this device")); }
+                                response.put("value", new JSONObject().put("ok", true));
+                            } catch (Exception error) {
+                                try { response.put("error", copy ? "Could not copy the device code" : "Could not open the verification page"); }
+                                catch (org.json.JSONException ignored) { }
+                            }
+                            sendBridgeReply(requestId, response);
                         });
-                        result = "{\"ok\":true}";
+                        return;
                     } else if ("POST".equals(method) && "/native/stop".equals(path)) {
                         runOnUiThread(() -> startService(new Intent(MushiActivity.this, TermuxService.class)
                             .setAction(MushiRuntime.ACTION_STOP))); result = "{}";
@@ -271,10 +282,21 @@ public final class MushiActivity extends Activity {
                 } catch (Exception e) {
                     try { response.put("error", e.getMessage() == null ? e.toString() : e.getMessage()); } catch (Exception ignored) { }
                 }
-                final String script = "window.mushiReply(" + JSONObject.quote(id) + "," + response + ")";
-                runOnUiThread(() -> { if (!destroyed) web.evaluateJavascript(script, null); });
+                sendBridgeReply(id, response);
             });
         }
+    }
+
+    private void sendBridgeReply(String id, JSONObject response) {
+        final String script = "window.mushiReply(" + JSONObject.quote(id) + "," + response + ")";
+        runOnUiThread(() -> { if (!destroyed) web.evaluateJavascript(script, null); });
+    }
+
+    @Override public void onBackPressed() {
+        if (web == null || destroyed) { super.onBackPressed(); return; }
+        web.evaluateJavascript("typeof window.mushiDismissModal === 'function' && window.mushiDismissModal()", handled -> {
+            if (!destroyed && !"true".equals(handled)) super.onBackPressed();
+        });
     }
 
     private static boolean validDaemonPath(String path, String base) {

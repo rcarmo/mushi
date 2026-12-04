@@ -27,10 +27,12 @@
     </div>
     <p>Commands can change files and run programs.</p>
     <aside id="settingsNotice" role="alert" hidden></aside>
+    <button id="settingsStart" type="button" hidden>Start agent</button>
+    <p id="settingsPreview" hidden>Local preview only. Open the Android app to sign in or save a key.</p>
     <form id="config">
       <label>Provider<select id="provider"><option value="openai-codex">OpenAI (ChatGPT)</option><option value="github-copilot">GitHub Copilot</option><option value="anthropic">Anthropic</option><option value="openai">OpenAI API</option></select></label>
       <p id="authStatus" role="status">Choose a provider.</p>
-      <div class="auth-controls"><button id="signIn" type="button">Sign in</button><button id="cancelLogin" type="button" hidden>Cancel sign-in</button><button id="logout" type="button" hidden>Sign out</button></div>
+      <div id="authControls" class="auth-controls"><button id="signIn" type="button" disabled>Sign in</button><button id="cancelLogin" type="button" hidden>Cancel sign-in</button><button id="logout" type="button" hidden>Sign out</button></div>
       <div id="deviceInfo" hidden>
         <p>Enter this code on the provider’s verification page:</p>
         <code id="userCode"></code>
@@ -38,9 +40,11 @@
         <div class="auth-controls"><button id="authBrowser" type="button"><svg class="icon icon-sm" viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 3.5h3v3M12.3 3.7L7.5 8.5M12.5 9v3a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 12V5A1.5 1.5 0 0 1 4 3.5h3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Open verification page</span></button><button id="authCopy" type="button"><svg class="icon icon-sm" viewBox="0 0 16 16" aria-hidden="true"><rect x="5.5" y="5.5" width="7.5" height="7.5" rx="1.4" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M3.5 10.5H3a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1h6.5a1 1 0 0 1 1 1v.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg><span>Copy code</span></button></div>
       </div>
       <small id="providerHint"></small>
-      <label>Model<select id="model" required></select></label>
-      <label id="apiKeyRow">API key<input id="key" type="password" autocomplete="off" placeholder="Leave blank to keep existing key"></label>
-      <button id="saveConfig" type="submit">Save model</button>
+      <label>Model<select id="model" aria-describedby="modelStatus" required disabled></select></label>
+      <small id="modelStatus" role="status" hidden></small>
+      <button id="retryModels" type="button" hidden>Retry loading models</button>
+      <label id="apiKeyRow" hidden>API key<input id="key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Enter API key"></label>
+      <button id="saveConfig" type="submit" disabled>Save model</button>
     </form>
     <details class="advanced"><summary><svg class="tool-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.75L10.25 8 6 12.25" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Advanced</span></summary><div class="auth-controls"><button id="terminal" type="button"><svg class="icon icon-sm" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4.5L6.5 8 3 11.5M8 11.5h5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg><span>Terminal</span></button><button id="logs" type="button"><svg class="icon icon-sm" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 4.5h9M3.5 8h9M3.5 11.5h5.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg><span>Logs</span></button><button id="licenses" type="button"><svg class="icon icon-sm" viewBox="0 0 16 16" aria-hidden="true"><rect x="3.2" y="2.2" width="9.6" height="11.6" rx="1.4" fill="none" stroke="currentColor" stroke-width="1.4"/><path d="M5.5 5.5h5M5.5 8h5M5.5 10.5h3" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg><span>Licenses</span></button></div>
       <button id="stop" type="button" class="danger-button" hidden><svg class="icon icon-sm" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.5v5M4.6 4.3a5 5 0 1 0 6.8 0" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg><span>Stop background agent</span></button>

@@ -32,6 +32,8 @@ test('Mushi identity/icon overlay is idempotent in its own generated workspace',
   expect(activity).toContain('if (MushiRuntime.enabled()) startAgent(false);');
   expect(activity).toContain('if (optIn) new File(home, "enabled").createNewFile();');
   expect(activity).toMatch(/"\/native\/stop"\.equals\(path\)[^}]+\.setAction\(MushiRuntime\.ACTION_STOP\)/);
+  expect(activity).toContain('!attemptId.equals(login.optString("id"))');
+  expect(activity).toContain('!"waiting".equals(phase) && !"authorizing".equals(phase)');
   const service = await readFile(`${java}/TermuxService.java`, 'utf8');
   expect(service).toMatch(/case MushiRuntime\.ACTION_STOP:\s*mushiRuntime\.stop\(\);\s*updateNotification\(\);\s*break;/);
   expect(await readFile(`${workspace}/gradle.properties`, 'utf8')).toContain('minSdkVersion=28');

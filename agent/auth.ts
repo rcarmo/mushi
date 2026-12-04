@@ -45,7 +45,7 @@ export interface LoginView {
 }
 interface LoginSession {
   view: LoginView; controller: AbortController; task: Promise<void>;
-  timer?: ReturnType<typeof setTimeout>; timedOut: boolean;
+  timer?: ReturnType<typeof setTimeout>; timedOut: boolean; deadline: number;
 }
 const working = (phase: Phase) => ['starting', 'waiting', 'authorizing'].includes(phase);
 
@@ -76,13 +76,18 @@ export class DeviceLoginManager {
     }
     const session: LoginSession = {
       view: { id: randomUUID(), provider, phase: 'starting', message: 'Getting a sign-in code…' },
-      controller: new AbortController(), task: Promise.resolve(), timedOut: false,
+      controller: new AbortController(), task: Promise.resolve(), timedOut: false, deadline: Date.now() + this.timeoutMs,
     };
     this.current = session;
-    session.timer = setTimeout(() => { session.timedOut = true; session.controller.abort(); }, this.timeoutMs);
-    session.timer.unref?.();
+    this.scheduleExpiry(session);
     session.task = this.run(session);
     return this.login;
+  }
+
+  private scheduleExpiry(session: LoginSession) {
+    clearTimeout(session.timer);
+    session.timer = setTimeout(() => { session.timedOut = true; session.controller.abort(); }, Math.max(0, session.deadline - Date.now()));
+    session.timer.unref?.();
   }
 
   private async run(session: LoginSession) {
@@ -100,9 +105,10 @@ export class DeviceLoginManager {
         if (typeof event.userCode !== 'string' || !/^[a-zA-Z0-9 -]{4,64}$/.test(event.userCode)) throw new Error('Invalid public device code');
         const seconds = event.expiresInSeconds ?? 900;
         if (!Number.isFinite(seconds) || seconds <= 0 || (event.intervalSeconds !== undefined && (!Number.isFinite(event.intervalSeconds) || event.intervalSeconds < 0))) throw new Error('Invalid device-code lifetime/interval');
-        const lifetime = Math.min(this.timeoutMs, seconds * 1000);
+        session.deadline = Math.min(session.deadline, Date.now() + seconds * 1000);
+        this.scheduleExpiry(session);
         session.view = { ...session.view, phase: 'waiting', message: 'Waiting for approval…',
-          device: { userCode: event.userCode, verificationUri: verificationUrl(provider, event.verificationUri), expiresAt: Date.now() + lifetime } };
+          device: { userCode: event.userCode, verificationUri: verificationUrl(provider, event.verificationUri), expiresAt: session.deadline } };
       } else if (event.type === 'progress') {
         // Do not forward arbitrary provider response text into status/logs.
         session.view.phase = 'authorizing'; session.view.message = 'Finishing sign-in…';

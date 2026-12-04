@@ -14,7 +14,8 @@ const view = {
     { id: 8, kind: 'pi.assistant', model: [{ role: 'assistant', content: [{ type: 'text', text: '## {再開|さいかい}できました\n\n{準備|じゅんび}ができました。{日本語|にほんご}でお{手伝|てつだ}いします。\n\nRomaji: Junbi ga dekimashita. Nihongo de otetsudai shimasu.\n\nThe worker now saves a **stable request ID** before submitting work. Reopening a session finds the same submission instead of sending it twice.\n\n### What changed\n\n- Updated `src/session.ts` to reuse the request ID.\n- Kept interrupted tool calls recoverable.\n- Checked the types and ran the test suite.\n\n| Check | Result |\n| --- | --- |\n| TypeScript | Passed |\n| Recovery tests | 36 passed |\n| Replayed side effects | None |\n\n```typescript filename="src/session.ts"\nconst submission = await session.submit({\n  type: "input",\n  content: task,\n  requestId: pending.id,\n});\nawait submission.wait(context);\n```\n\n> Closing the UI doesn’t stop the foreground agent.\n\nSee the [Pi documentation](https://pi.dev) or inspect [the worker](src/session.ts).\n\nRaw HTML stays literal: <img src="https://invalid.test/track" onerror="window.attack=true">.' }] }] },
   ], docs: { 'pi.live': {}, 'pi.inbox': { items: [] } },
 };
-const fixture = `window.previewView=${JSON.stringify(view).replace(/</g, '\\u003c')};
+const fixture = `document.documentElement.setAttribute('data-preview','');
+window.previewView=${JSON.stringify(view).replace(/</g, '\\u003c')};
 window.previewCalls=[];
 let enabled=true, revision=1;
 const params=new URLSearchParams(location.search);

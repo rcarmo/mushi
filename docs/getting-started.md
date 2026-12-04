@@ -37,8 +37,9 @@ remote agent server or separate Termux installation is required.
 
 ## Connect a model
 
-Open **Settings**, choose a provider, authenticate, choose a model and press
-**Save model**.
+Open **Settings** and choose a provider. For device login, sign in, choose a
+model, and press **Save model**. For API access, enter your key, choose a model,
+and press **Save key and model**.
 
 | Choice | Authentication | Important distinction |
 | --- | --- | --- |
@@ -47,9 +48,10 @@ Open **Settings**, choose a provider, authenticate, choose a model and press
 | Anthropic | API key | Provider API billing and permissions apply |
 | OpenAI API | API key | Separate from ChatGPT subscription login |
 
-For device login, use **Open verification page** and enter the displayed code.
-Only the expected provider verification page is accepted. **Copy code** copies
-the public code, not a token. Complete approval before the code expires.
+For device login, use **Copy code**, then **Open verification page** and enter
+the code. Mushi opens only the provider’s expected verification page and copies
+only the public code, not a token. Approve before the code expires, then return
+to Mushi. When Settings shows **Signed in**, choose a model and tap **Save model**.
 
 **Cancel sign-in** cancels a pending attempt; after process death, start a new
 attempt. **Sign out** deletes local provider credentials but does not revoke

@@ -22,6 +22,7 @@ jobs:
           bun install --frozen-lockfile --ignore-scripts
           make -j1 check
           bash -n scripts/ci-apk.sh
+          bash -n scripts/sign-android-apk.sh
       - name: Verify overlay idempotency
         run: |
           bun run android:prepare

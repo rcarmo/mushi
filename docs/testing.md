@@ -74,7 +74,13 @@ Open `http://127.0.0.1:4173`. The preview serves fixed local fixtures with a moc
 bridge, no agent and no credentials/model requests. Its conversation and test
 counts are design samples, not current verification receipts. Open
 `http://127.0.0.1:4173/?busy=1&queued=1` to exercise **Abort** with queued input.
-Rebuild after UI changes and stop the development server when finished.
+Sign-in and key entry are disabled in this preview. Rebuild after UI changes
+and stop the development server when finished.
+
+After `make build`, run `bun scripts/check-auth-ui.mjs` with Playwright and
+Chromium to test Settings. The check uses a mocked Android bridge and fixture
+credentials. It covers provider switching during a slow refresh, model-list
+retry, older WebView request IDs, and both sign-in methods.
 
 Check narrow/mobile and desktop widths, long paths, read line ranges, edit
 diffs, script highlighting, nested tools, failures/interruption, Japanese/ruby,

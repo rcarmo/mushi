@@ -32,6 +32,26 @@ test('a bounded device session expires and clears its public code', async () => 
   } finally { await auth.close(); globalThis.fetch = original; await rm(directory, { recursive: true, force: true }); }
 });
 
+test('the provider code deadline releases Settings even if the SDK is still waiting', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'mushi-device-deadline-'));
+  const store = await FileCredentialStore.open(join(directory, 'auth.json'));
+  const models = createAuthModels(store);
+  models.login = async (_provider, _type, interaction) => {
+    interaction.notify?.({ type: 'device_code', userCode: 'TEST-CODE', verificationUri: 'https://github.com/login/device', expiresInSeconds: 0.1 });
+    return new Promise((_resolve, reject) => {
+      interaction.signal?.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true });
+    });
+  };
+  const auth = new DeviceLoginManager(models, store);
+  try {
+    expect(auth.start('github-copilot')?.phase).toBe('waiting');
+    await until(() => auth.login?.phase === 'expired');
+    expect(auth.login?.device).toBeUndefined();
+    expect(auth.busy).toBe(false);
+    expect(await store.list()).toHaveLength(0);
+  } finally { await auth.close(); await rm(directory, { recursive: true, force: true }); }
+});
+
 test('caller cancellation does not discard a rotated SDK refresh token', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'mushi-refresh-cancel-'));
   const store = await FileCredentialStore.open(join(directory, 'auth.json'));

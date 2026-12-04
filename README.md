@@ -51,7 +51,9 @@ See [building](docs/building.md) for ARM64 host setup, signing and lock updates.
 ## Use and limitations
 
 [GitHub Releases](https://github.com/rcarmo/mushi/releases) provides ARM64 debug
-APKs and checksum files. These builds do not use a production signing key.
+APKs and checksum files. The [CI signing workflow](docs/building.md#sign-an-apk-for-distribution)
+produces `mushi-arm64.apk` with a stable signing certificate. Older
+`mushi-arm64-debug.apk` releases used per-run debug certificates.
 
 Install the APK, open Mushi, tap **Start**, then choose a provider and model in
 **Settings**. Device login requires approval on the provider's fixed verification

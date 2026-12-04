@@ -1,32 +1,38 @@
-name: Stage release assets
+name: Sign Android APK and stage release assets
 
 on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing version tag (for example v0.2.0)
-        required: true
+        description: Existing version tag and draft release; leave blank to sign the current main build without publishing
+        required: false
         type: string
       run_id:
-        description: Successful Android workflow run for that tag
+        description: Successful Android workflow run for that tag or for this commit on main
         required: true
         type: string
 
 permissions: {}
 
+concurrency:
+  group: android-signing-${{ inputs.tag || 'main' }}
+  cancel-in-progress: false
+
 jobs:
-  attach:
+  sign:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    concurrency:
-      group: release-assets-${{ inputs.tag }}
-      cancel-in-progress: false
+    timeout-minutes: 15
+    environment: android-signing
     permissions:
       actions: read
-      contents: write
+      contents: read
     steps:
-      - name: Verify the tag build and attach its APK to the draft release
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Verify the Android build and download its APK
+        id: source
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -34,29 +40,84 @@ jobs:
           RUN_ID: ${{ inputs.run_id }}
         run: |
           set -euo pipefail
-          [[ $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && $RUN_ID =~ ^[0-9]+$ ]]
-          ref=$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq '.object')
-          if [[ $(jq -er .type <<< "$ref") == tag ]]; then
-            tag_object=$(jq -er .sha <<< "$ref")
-            ref=$(gh api "repos/$GH_REPO/git/tags/$tag_object" --jq '.object')
+          [[ $RUN_ID =~ ^[0-9]+$ ]]
+          if [[ -n $TAG ]]; then
+            [[ $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+            ref=$(gh api "repos/$GH_REPO/git/ref/tags/$TAG" --jq '.object')
+            if [[ $(jq -er .type <<< "$ref") == tag ]]; then
+              tag_object=$(jq -er .sha <<< "$ref")
+              ref=$(gh api "repos/$GH_REPO/git/tags/$tag_object" --jq '.object')
+            fi
+            commit=$(jq -er 'select(.type == "commit") | .sha' <<< "$ref")
+            # Never sign a tag outside the trusted main history.
+            [[ $(gh api "repos/$GH_REPO/compare/$commit...$GITHUB_SHA" --jq .merge_base_commit.sha) == "$commit" ]]
+            gh release view "$TAG" --json isDraft,tagName | jq -e --arg tag "$TAG" '.isDraft and .tagName == $tag'
+            branch=$TAG
+            version=${TAG#v}
+          else
+            branch=main
+            commit=$GITHUB_SHA
+            version=$(jq -er '.version | strings' package.json)
+            [[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           fi
-          commit=$(jq -er 'select(.type == "commit") | .sha' <<< "$ref")
           gh api "repos/$GH_REPO/actions/runs/$RUN_ID" | jq -e \
-            --arg repo "$GH_REPO" --arg tag "$TAG" --arg commit "$commit" '
+            --arg repo "$GH_REPO" --arg branch "$branch" --arg commit "$commit" '
             .path == ".github/workflows/android.yml" and .event == "push"
-            and .head_repository.full_name == $repo and .head_branch == $tag
+            and .head_repository.full_name == $repo and .head_branch == $branch
             and .head_sha == $commit and .conclusion == "success"'
-          gh release view "$TAG" --json isDraft,tagName | jq -e --arg tag "$TAG" '.isDraft and .tagName == $tag'
-
-          artifact=$(mktemp -d)
-          trap 'rm -rf "$artifact"' EXIT
-          gh run download "$RUN_ID" -n mushi-apk-arm64 -D "$artifact"
-          cd "$artifact"
+          gh run download "$RUN_ID" -n mushi-apk-arm64 -D "$RUNNER_TEMP/mushi-unsigned"
+          cd "$RUNNER_TEMP/mushi-unsigned"
           read -r expected _ < SHA256SUMS
           [[ $expected =~ ^[a-f0-9]{64}$ ]]
           printf '%s  mushi-arm64-debug.apk\n' "$expected" | cmp - SHA256SUMS
           sha256sum -c SHA256SUMS
-          for file in mushi-arm64-debug.apk SHA256SUMS; do
+          printf 'version=%s\n' "$version" >> "$GITHUB_OUTPUT"
+
+      - name: Install Android signing tools
+        run: |
+          sdk=${ANDROID_HOME:-${ANDROID_SDK_ROOT:?Missing hosted Android SDK}}
+          "$sdk/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$sdk" --install 'build-tools;36.0.0'
+
+      - name: Sign and verify the APK
+        env:
+          MUSHI_KEYSTORE_B64: ${{ secrets.MUSHI_KEYSTORE_B64 }}
+          MUSHI_KEYSTORE_PASSWORD: ${{ secrets.MUSHI_KEYSTORE_PASSWORD }}
+          VERSION: ${{ steps.source.outputs.version }}
+        run: |
+          bash scripts/sign-android-apk.sh "$RUNNER_TEMP/mushi-unsigned/mushi-arm64-debug.apk" "$VERSION" "$RUNNER_TEMP/mushi-signed"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: mushi-apk-arm64-signed
+          path: |
+            ${{ runner.temp }}/mushi-signed/mushi-arm64.apk
+            ${{ runner.temp }}/mushi-signed/SHA256SUMS
+          if-no-files-found: error
+          compression-level: 0
+
+  attach:
+    needs: sign
+    if: inputs.tag != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: mushi-apk-arm64-signed
+          path: signed
+      - name: Attach the signed APK to the draft release
+        working-directory: signed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          gh release view "$TAG" --json isDraft,tagName | jq -e --arg tag "$TAG" '.isDraft and .tagName == $tag'
+          sha256sum -c SHA256SUMS
+          for file in mushi-arm64.apk SHA256SUMS; do
             existing=$(gh release view "$TAG" --json assets | jq -r --arg name "$file" '.assets[] | select(.name == $name) | .digest // "unknown"')
             digest=$(sha256sum "$file" | cut -d ' ' -f1)
             if [[ -z $existing ]]; then

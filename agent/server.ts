@@ -82,10 +82,14 @@ async function isConfigured(selected = config, signal?: AbortSignal) {
     (await models.getAvailable(selected.provider, { signal })).some(model => model.id === selected.modelId);
 }
 async function catalog() {
-  const saved = await credentials.list();
-  const available = new Set((await models.getAvailable()).map(model => `${model.provider}/${model.id}`));
-  return models.getModels().filter(model => model.provider !== 'github-copilot' ||
-    !saved.some(c => c.providerId === model.provider) || available.has(`${model.provider}/${model.id}`))
+  // Only saved Copilot credentials filter the picker; other providers use
+  // the bundled catalog. A failed account check must not blank every picker.
+  const copilot = 'github-copilot';
+  const available = await auth.connected(copilot)
+    ? await models.getAvailable(copilot, { signal: AbortSignal.timeout(1500) }).catch(() => undefined)
+    : undefined;
+  const allowed = available && new Set(available.map(model => model.id));
+  return models.getModels().filter(model => model.provider !== copilot || !allowed || allowed.has(model.id))
     .map(({ provider, id, name }) => ({ provider, modelId: id, name }));
 }
 let shuttingDown = false;
